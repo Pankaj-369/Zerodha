@@ -521,6 +521,7 @@ input, select { font: inherit; }
 .news-text strong { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.9rem; font-weight: 600; line-height: 1.35; }
 .news-meta { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
 .news-item img { width: 72px; height: 54px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; background: var(--surface-2); }
+.news-tile { width: 54px; height: 54px; border-radius: 10px; flex: 0 0 auto; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 0.95rem; letter-spacing: 0.03em; opacity: 0.9; }
 
 /* Open orders card */
 .open-orders { list-style: none; margin: 0; padding: 0; }
