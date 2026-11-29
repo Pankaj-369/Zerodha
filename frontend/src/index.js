@@ -13,6 +13,10 @@ import PricingPage from './landing_page/pricing/PricingPage'
 import SupportPage from './landing_page/support/SupportPage'
 import NotFound from './landing_page/NotFound';
 import Login from './landing_page/signup/Login';
+import { wakeServer } from './landing_page/signup/serverWake';
+
+// Start waking the backend now, so it's ready by the time someone logs in.
+wakeServer();
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

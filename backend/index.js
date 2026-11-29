@@ -4,13 +4,9 @@ const mongoose = require("mongoose");
 const cors = require("cors");
 const bodyParser = require("body-parser");
 require("./squareoff.js");
-const {
-  fetchQuote,
-  mapFinnhubQuote,
-  searchSymbols,
-  fetchCandles,
-} = require("./utils/finnhubClient");
+const { searchSymbols, fetchCandles } = require("./utils/finnhubClient");
 const { mapToUsSymbol } = require("./utils/symbolMapper");
+const { getQuote } = require("./utils/quoteCache");
 
 const authRoutes = require("./routes/authRoutes");
 const fundsRoutes = require("./routes/fundsRoutes");
@@ -41,6 +37,7 @@ app.use(
       }
     },
     credentials: true,
+    exposedHeaders: ["X-Data-Source"], // lets the chart know if history is estimated
   })
 );
 
@@ -99,14 +96,9 @@ function buildFallbackHistory({ currentPrice, previousClose, rangeDays, interval
 
 app.get("/indices", async (req, res) => {
   try {
-    // Using Finnhub Quote API for index snapshots.
-    const [sp500Raw, dowRaw] = await Promise.all([
-      fetchQuote("SPY"),
-      fetchQuote("DIA"),
-    ]);
-
-    const sp500 = mapFinnhubQuote(sp500Raw);
-    const dowJones = mapFinnhubQuote(dowRaw);
+    // Finnhub's free plan has no index quotes, so these are the ETFs that track them
+    // (SPY for the S&P 500, DIA for the Dow). The UI labels them as such.
+    const [sp500, dowJones] = await Promise.all([getQuote("SPY"), getQuote("DIA")]);
 
     const response = {
       sp500: {
@@ -153,68 +145,54 @@ app.get("/search/symbols", async (req, res) => {
   }
 });
 
+// Candles (daily prices) need a paid Finnhub plan. After one refusal we skip them
+// for an hour instead of wasting an API call on every chart view.
+let candlesUnavailableUntil = 0;
+
+// Free-plan fallback: a straight line from yesterday's close to today's price.
+// Marked with the X-Data-Source header so the chart can say it's an estimate.
+async function sendEstimatedHistory(res, symbol, rangeDays, interval) {
+  const quote = await getQuote(symbol);
+  res.set("X-Data-Source", "estimated");
+  return res.json(
+    buildFallbackHistory({
+      currentPrice: quote.currentPrice || 0,
+      previousClose: quote.previousClose || quote.currentPrice || 0,
+      rangeDays,
+      interval,
+    })
+  );
+}
+
 app.get("/history/:symbol", async (req, res) => {
   const symbol = mapToUsSymbol(req.params.symbol);
   const { range = "1mo", interval = "1d" } = req.query;
+  const rangeDays = resolveRangeDays(range);
 
   try {
-    const now = Math.floor(Date.now() / 1000);
-    const rangeDays = resolveRangeDays(range);
+    if (Date.now() >= candlesUnavailableUntil) {
+      const now = Math.floor(Date.now() / 1000);
+      const candles = await fetchCandles({
+        symbol,
+        resolution: interval === "1mo" ? "M" : "D",
+        from: now - rangeDays * 24 * 60 * 60,
+        to: now,
+      }).catch(() => null);
 
-    // Keep the same route contract while mapping UI interval to Finnhub resolution.
-    const resolution = interval === "1mo" ? "M" : "D";
-    const from = now - rangeDays * 24 * 60 * 60;
-
-    const candles = await fetchCandles({
-      symbol,
-      resolution,
-      from,
-      to: now,
-    });
-
-    if (candles?.s !== "ok" || !Array.isArray(candles?.t) || !Array.isArray(candles?.c)) {
-      // Some Finnhub plans cannot access candle endpoints; fallback to quote-based trend.
-      const quote = await fetchQuote(symbol);
-      const mappedQuote = mapFinnhubQuote(quote);
-      const fallbackHistory = buildFallbackHistory({
-        currentPrice: mappedQuote.currentPrice || 0,
-        previousClose: mappedQuote.previousClose || mappedQuote.currentPrice || 0,
-        rangeDays,
-        interval,
-      });
-      return res.json(fallbackHistory);
+      if (candles?.s === "ok" && Array.isArray(candles.t) && Array.isArray(candles.c)) {
+        res.set("X-Data-Source", "candles");
+        return res.json(
+          candles.t
+            .map((ts, i) => (candles.c[i] == null ? null : { date: new Date(ts * 1000).toISOString().split("T")[0], close: candles.c[i] }))
+            .filter(Boolean)
+        );
+      }
+      candlesUnavailableUntil = Date.now() + 60 * 60 * 1000;
     }
-
-    const timestamps = candles.t;
-    const closePrices = candles.c;
-
-    const formattedData = timestamps
-      .map((ts, i) => {
-        const price = closePrices[i];
-        if (price == null) return null;
-        const date = new Date(ts * 1000).toISOString().split("T")[0];
-        return { date, close: price };
-      })
-      .filter(Boolean);
-
-    res.json(formattedData);
+    return await sendEstimatedHistory(res, symbol, rangeDays, interval);
   } catch (err) {
     console.error("Failed to fetch stock history:", err?.message || err);
-    try {
-      // Secondary fallback for hard API errors (e.g., permission-denied on candles).
-      const quote = await fetchQuote(symbol);
-      const mappedQuote = mapFinnhubQuote(quote);
-      const fallbackHistory = buildFallbackHistory({
-        currentPrice: mappedQuote.currentPrice || 0,
-        previousClose: mappedQuote.previousClose || mappedQuote.currentPrice || 0,
-        rangeDays: resolveRangeDays(range),
-        interval,
-      });
-      return res.json(fallbackHistory);
-    } catch (fallbackError) {
-      console.error("History fallback error:", fallbackError?.message || fallbackError);
-      return res.status(500).json({ error: "Failed to fetch stock history" });
-    }
+    return res.status(502).json({ error: "Price history unavailable right now" });
   }
 });
 

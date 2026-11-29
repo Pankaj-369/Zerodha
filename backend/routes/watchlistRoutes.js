@@ -2,50 +2,23 @@ const express = require("express");
 const router = express.Router();
 const verifyToken = require("../middleware/verifyToken");
 const { WatchListModel } = require("../model/WatchListModel");
-const { fetchQuote, mapFinnhubQuote } = require("../utils/finnhubClient");
+const { getQuoteOrNull } = require("../utils/quoteCache");
 const {
   mapToUsSymbol,
   getSymbolLookupCandidates,
   getCompanyName,
 } = require("../utils/symbolMapper");
 
-const priceCache = {};
-const CACHE_DURATION = 60 * 1000;
-
+// Live price in the shape the watchlist UI expects (uses the shared cache).
 async function getCachedQuote(symbol) {
-  const now = Date.now();
-
-  if (priceCache[symbol] && now - priceCache[symbol].timestamp < CACHE_DURATION) {
-    return priceCache[symbol].data;
-  }
-
-  try {
-    const result = await fetchQuote(symbol);
-    const mapped = mapFinnhubQuote(result);
-
-    const liveData = {
-      // Preserve existing UI shape while sourcing values from Finnhub fields.
-      price: mapped.currentPrice,
-      change: mapped.change,
-      percent: mapped.percent,
-      isDown: mapped.change < 0,
-    };
-
-    priceCache[symbol] = {
-      timestamp: now,
-      data: liveData,
-    };
-
-    return liveData;
-  } catch (err) {
-    console.error(`Error fetching live price for ${symbol}:`, err.message);
-    return {
-      price: null,
-      change: null,
-      percent: null,
-      isDown: false,
-    };
-  }
+  const quote = await getQuoteOrNull(symbol);
+  if (!quote) return { price: null, change: null, percent: null, isDown: false };
+  return {
+    price: quote.currentPrice,
+    change: quote.change,
+    percent: quote.percent,
+    isDown: quote.change < 0,
+  };
 }
 
 router.get("/", verifyToken, async (req, res) => {
