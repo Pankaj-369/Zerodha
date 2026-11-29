@@ -5,6 +5,9 @@ import { useApi, currentUser } from "../api";
 import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
 import { marketStatus } from "../utils/market";
 import { Skeleton, ErrorNote, Empty } from "./ui";
+import { useLivePrices, useLiveStatus } from "../live";
+import News from "./News";
+import OpenOrders from "./OpenOrders";
 
 const COLORS = ["#387ed1", "#0f8a4f", "#f2994a", "#9b51e0", "#eb5757", "#2d9cdb", "#27ae60", "#f2c94c"];
 
@@ -18,7 +21,8 @@ const Summary = () => {
   const holdings = useApi("/holdings", { initial: [], pollMs: 60000 });
   const positions = useApi("/positions", { initial: [], pollMs: 60000 });
   const name = currentUser().username || "there";
-  const market = marketStatus();
+  const live = useLivePrices([...(holdings.data || []).map((x) => x.symbol), ...(positions.data || []).map((x) => x.name)]);
+  const market = useLiveStatus().market || marketStatus(); // server status respects the demo switch
 
   const loading = holdings.loading || positions.loading || funds.loading;
   const h = holdings.data || [];
@@ -26,13 +30,13 @@ const Summary = () => {
 
   // Everything you own, as one list: holdings (delivered shares) + open positions.
   const items = [
-    ...h.map((x) => ({ symbol: x.symbol, qty: x.qty, avg: x.avg, price: x.price, dayChange: x.dayChange || 0 })),
+    ...h.map((x) => ({ symbol: x.symbol, qty: x.qty, avg: x.avg, price: live[x.symbol]?.price ?? x.price, dayChange: live[x.symbol]?.change ?? (x.dayChange || 0) })),
     ...p.map((x) => ({
       symbol: x.name,
       qty: x.qty,
       avg: x.price,
-      price: x.LTP,
-      dayChange: Number.isFinite(Number(x.day)) ? Number(x.day) : 0,
+      price: live[x.name]?.price ?? x.LTP,
+      dayChange: live[x.name]?.change ?? (Number.isFinite(Number(x.day)) ? Number(x.day) : 0),
     })),
   ];
   const value = items.reduce((s, x) => s + x.qty * x.price, 0);
@@ -66,7 +70,8 @@ const Summary = () => {
   );
 
   return (
-    <div className="page">
+    <div className="page page-wide home">
+      <div className="home-main">
       <div className="page-head">
         <div>
           <h1 className="hello">{greeting()}, {name}</h1>
@@ -148,6 +153,11 @@ const Summary = () => {
           </div>
         </section>
       </div>
+      <OpenOrders />
+      </div>
+      <aside className="home-rail">
+        <News limit={10} />
+      </aside>
     </div>
   );
 };

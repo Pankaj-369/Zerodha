@@ -494,3 +494,59 @@ input, select { font: inherit; }
   @keyframes slide-up { from { transform: translateY(24px); opacity: 0.6; } }
   .toast-wrap { bottom: calc(var(--tabbar-h) + 12px); }
 }
+
+
+/* =========================================================
+   Live prices, news, open orders, wide screens
+   ========================================================= */
+
+/* Live status pill in the top bar */
+.live-badge { flex: 0 0 auto; padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
+.live-badge.on { background: var(--up-soft); color: var(--up); animation: pulse 1.6s ease-in-out infinite; }
+.live-badge.off { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.live-badge.delayed { background: var(--warn-soft); color: var(--warn); }
+@keyframes pulse { 50% { opacity: 0.6; } }
+
+/* A quick colour flash when a price ticks */
+.flash-up, .flash-down { border-radius: 4px; transition: background-color 0.7s ease; }
+.flash-up { background-color: rgba(15, 138, 79, 0.16); }
+.flash-down { background-color: rgba(210, 63, 63, 0.16); }
+
+/* News */
+.news-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.news-item { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); }
+.news-list li:first-child .news-item { border-top: 0; padding-top: 0; }
+.news-item:hover strong { color: var(--accent); }
+.news-text { min-width: 0; flex: 1; }
+.news-text strong { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.9rem; font-weight: 600; line-height: 1.35; }
+.news-meta { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
+.news-item img { width: 72px; height: 54px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; background: var(--surface-2); }
+
+/* Open orders card */
+.open-orders { list-style: none; margin: 0; padding: 0; }
+.open-orders li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.open-orders li:first-child { border-top: 0; padding-top: 0; }
+.cell-note { font-size: 0.75rem; margin-top: 3px; white-space: normal; max-width: 220px; margin-left: auto; }
+
+/* Home and chart pages: main column + side rail (rail stacks below on smaller screens) */
+.home, .analytics { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.home-rail, .analytics-rail { min-width: 0; }
+
+@media (min-width: 1500px) {
+  .page-wide { max-width: 1680px; }
+  .home { grid-template-columns: minmax(0, 1fr) 360px; }
+  .analytics { grid-template-columns: minmax(0, 1fr) 340px; }
+  .home-rail, .analytics-rail { position: sticky; top: calc(var(--topbar-h) + 24px); max-height: calc(100vh - var(--topbar-h) - 48px); overflow-y: auto; }
+  .page:not(.page-wide) { max-width: 1400px; }
+}
+
+@media (min-width: 1800px) {
+  :root { --watchlist-w: 360px; }
+  .layout-main { padding: 32px 40px 56px; }
+  .home { grid-template-columns: minmax(0, 1fr) 400px; }
+}
+
+@media (max-width: 767px) {
+  .live-badge { display: none; }
+  .cell-note { margin-left: 0; text-align: right; }
+}
