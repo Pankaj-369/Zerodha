@@ -1,152 +1,97 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import axios from "axios";
+import { ReceiptLongOutlined } from "@mui/icons-material";
+import { useApi } from "../api";
 import { formatUSD } from "../utils/formatters";
+import { Empty, ErrorNote, SkeletonRows } from "./ui";
 
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+const STATUS_BADGE = {
+  EXECUTED: "badge-up",
+  PENDING: "badge-warn",
+  CANCELLED: "badge-down",
+  REJECTED: "badge-down",
+  EXPIRED: "badge-muted",
+};
+
+const FILTERS = ["ALL", "EXECUTED", "PENDING"];
 
 const Orders = () => {
-  const [orders, setOrders] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { data, loading, error, reload } = useApi("/orders", { initial: [] });
+  const [filter, setFilter] = useState("ALL");
 
-  useEffect(() => {
-    const fetchOrders = async () => {
-      try {
-        const response = await axios.get(`${backendUrl}/orders`, {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("token")}`,
-          },
-        });
-        setOrders(response.data);
-      } catch (error) {
-        console.error("Error fetching orders:", error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchOrders();
-  }, []);
-
-  const getStatusStyle = (status) => {
-    const baseStyle = {
-      padding: "2px 8px",
-      borderRadius: "4px",
-      fontWeight: "500",
-      fontSize: "0.85rem",
-      display: "inline-block",
-      textAlign: "center",
-      minWidth: "70px",
-    };
-
-    switch (status) {
-      case "EXECUTED":
-        return {
-          ...baseStyle,
-          color: "#28a745",
-          backgroundColor: "rgba(40, 167, 69, 0.1)",
-          border: "1px solid #28a745",
-        };
-      case "PENDING":
-        return {
-          ...baseStyle,
-          color: "#ffc107",
-          backgroundColor: "rgba(255, 193, 7, 0.1)",
-          border: "1px solid #ffc107",
-        };
-      case "EXPIRED":
-        return {
-          ...baseStyle,
-          color: "#6c757d",
-          backgroundColor: "rgba(108, 117, 125, 0.1)",
-          border: "1px solid #6c757d",
-        };
-      case "CANCELLED":
-        return {
-          ...baseStyle,
-          color: "#dc3545",
-          backgroundColor: "rgba(220, 53, 69, 0.1)",
-          border: "1px solid #dc3545",
-        };
-      default:
-        return {
-          ...baseStyle,
-          color: "#6c757d",
-          backgroundColor: "rgba(108, 117, 125, 0.1)",
-          border: "1px solid #6c757d",
-        };
-    }
-  };
+  const orders = [...(data || [])].sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+  const shown = filter === "ALL" ? orders : orders.filter((o) => (o.status || "EXECUTED") === filter);
 
   return (
-    <div className="orders">
-      {isLoading ? (
-        <p>Loading orders...</p>
-      ) : orders.length === 0 ? (
-        <div className="no-orders">
-          <p>You have not placed any orders today</p>
-          <Link to="/" className="btn">
-            Get started
-          </Link>
+    <div className="page">
+      <div className="page-head">
+        <h1 className="page-title">Orders <span className="count">({orders.length})</span></h1>
+        <div className="tabs" role="tablist">
+          {FILTERS.map((f) => (
+            <button key={f} className={filter === f ? "active" : ""} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>
+              {f === "ALL" ? "All" : f.charAt(0) + f.slice(1).toLowerCase()}
+            </button>
+          ))}
         </div>
-      ) : (
-        <div className="order-table">
-          <h2>Today's Orders ({orders.length})</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Stock</th>
-                <th>Qty</th>
-                <th>Price</th>
-                <th>Side</th>
-                <th>Order Type</th>
-                <th>Status</th>
-                <th>Time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((order, index) => (
-                <tr key={index}>
-                  <td>{order.name}</td>
-                  <td>{order.qty}</td>
-                  <td>{formatUSD(order.price)}</td>
-                  <td>
-                    <span
-                      style={{
-                        padding: "2px 8px",
-                        borderRadius: "4px",
-                        fontWeight: "500",
-                        fontSize: "0.85rem",
-                        color: order.mode === "BUY" ? "green" : "red",
-                        backgroundColor:
-                          order.mode === "BUY" ? "rgba(0, 128, 0, 0.1)" : "rgba(255, 0, 0, 0.1)",
-                        border: `1px solid ${order.mode === "BUY" ? "green" : "red"}`,
-                        display: "inline-block",
-                        width: "50px",
-                        textAlign: "center",
-                      }}
-                    >
-                      {order.mode}
-                    </span>
-                  </td>
-                  <td>{order.type || "MARKET"}</td>
-                  <td>
-                    <span style={getStatusStyle(order.status)}>{order.status || "EXECUTED"}</span>
-                  </td>
-                  <td>
-                    {order.timestamp
-                      ? new Date(order.timestamp).toLocaleString(undefined, {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })
-                      : "No Time"}
-                  </td>
+      </div>
+
+      {error && <ErrorNote message={error} onRetry={reload} />}
+
+      <div className="card table-card">
+        {!loading && !shown.length ? (
+          <Empty
+            icon={<ReceiptLongOutlined />}
+            title={orders.length ? "No orders match this filter" : "No orders yet"}
+            text={orders.length ? "Try another filter." : "Place your first order from the watchlist."}
+            action={!orders.length && <Link to="/watchlist" className="btn btn-primary">Open watchlist</Link>}
+          />
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Instrument</th>
+                  <th>Side</th>
+                  <th>Type</th>
+                  <th>Qty</th>
+                  <th>Price</th>
+                  <th>Value</th>
+                  <th>Status</th>
+                  <th>Time</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {loading && !orders.length ? (
+                  <SkeletonRows cols={8} />
+                ) : (
+                  shown.map((o) => {
+                    const status = o.status || "EXECUTED";
+                    return (
+                      <tr key={o._id}>
+                        <td data-label="Instrument">
+                          <div className="instrument">
+                            <strong>{o.name}</strong>
+                            {o.displayName && o.displayName !== o.name && <span>{o.displayName}</span>}
+                          </div>
+                        </td>
+                        <td data-label="Side"><span className={`badge ${o.mode === "BUY" ? "badge-accent" : "badge-down"}`}>{o.mode}</span></td>
+                        <td data-label="Type">{o.type || "MARKET"}</td>
+                        <td data-label="Qty">{o.qty}</td>
+                        <td data-label="Price">{formatUSD(o.price)}</td>
+                        <td data-label="Value">{formatUSD(o.price * o.qty)}</td>
+                        <td data-label="Status"><span className={`badge ${STATUS_BADGE[status] || "badge-muted"}`}>{status}</span></td>
+                        <td data-label="Time" className="muted">
+                          {o.timestamp ? new Date(o.timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
