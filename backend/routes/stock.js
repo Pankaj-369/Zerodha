@@ -1,46 +1,29 @@
 const express = require("express");
 const router = express.Router();
-const { fetchQuote, mapFinnhubQuote } = require("../utils/finnhubClient");
+const { getQuote } = require("../utils/quoteCache");
 const { mapToUsSymbol, getCompanyName } = require("../utils/symbolMapper");
-
-// In-memory cache object
-const cache = {};
-const CACHE_TTL_MS = 60 * 1000; // Cache TTL: 60 seconds
 
 router.get("/live/:symbol", async (req, res) => {
   const symbol = mapToUsSymbol(req.params.symbol);
-  const now = Date.now();
-
-  // Check if the symbol is cached and still fresh
-  if (cache[symbol] && now - cache[symbol].timestamp < CACHE_TTL_MS) {
-    console.log(`Cache hit for ${symbol}`);
-    return res.status(200).json(cache[symbol].data);
-  }
 
   try {
-    console.log(`Fetching live data for: ${symbol}`);
-    const result = await fetchQuote(symbol);
-    const mapped = mapFinnhubQuote(result);
-
-    const data = {
+    const quote = await getQuote(symbol);
+    res.status(200).json({
       // Quote endpoint does not include long instrument names; keep stable fallback.
       name: getCompanyName(symbol),
-      price: mapped.currentPrice,
-      change: mapped.change,
-      percent: mapped.percent,
-      isDown: mapped.change < 0,
-    };
-
-    // Store the result in cache
-    cache[symbol] = {
-      data,
-      timestamp: now,
-    };
-
-    res.status(200).json(data);
+      price: quote.currentPrice,
+      change: quote.change,
+      percent: quote.percent,
+      isDown: quote.change < 0,
+      open: quote.open,
+      high: quote.high,
+      low: quote.low,
+      previousClose: quote.previousClose,
+      stale: quote.stale,
+    });
   } catch (err) {
     console.error("Finnhub quote error:", err?.message || err);
-    res.status(500).json({ error: "Failed to fetch stock data" });
+    res.status(502).json({ error: "Live price unavailable right now" });
   }
 });
 

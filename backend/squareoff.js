@@ -2,7 +2,7 @@ const cron = require("node-cron");
 const { PositionsModel } = require("./model/PositionsModel");
 const { HoldingsModel } = require("./model/HoldingsModel");
 const { UsersModel } = require("./model/UsersModel");
-const { fetchQuote, mapFinnhubQuote } = require("./utils/finnhubClient");
+const { getQuote } = require("./utils/quoteCache");
 const {
   mapToUsSymbol,
   mapProductToUs,
@@ -25,9 +25,7 @@ cron.schedule(
 
         let LTP;
         try {
-          const quote = await fetchQuote(mappedSymbol);
-          const mapped = mapFinnhubQuote(quote);
-          LTP = mapped.currentPrice;
+          LTP = (await getQuote(mappedSymbol)).currentPrice;
           if (!LTP) throw new Error("No LTP found");
         } catch (e) {
           console.error(`Failed to get price for ${mappedSymbol}:`, e.message);

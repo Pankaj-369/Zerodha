@@ -1,0 +1,29 @@
+# Keeps the Render backend awake so logins don't wait 30-60s for a cold start.
+# Render's free plan sleeps a service after ~15 minutes without traffic; a ping
+# every 10 minutes prevents that. One always-on service fits in the free
+# 750 instance-hours per month.
+#
+# Notes:
+# - GitHub may delay scheduled runs by a few minutes when it is busy.
+# - GitHub pauses scheduled workflows after 60 days with no commits; re-enable
+#   it from the Actions tab if that happens.
+# - To use a different URL, set a repository variable named BACKEND_URL.
+name: Keep backend awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping /health
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL || 'https://zerodha-embj.onrender.com' }}
+        run: |
+          curl --silent --show-error --fail --max-time 90 --retry 2 --retry-delay 10 "$BACKEND_URL/health"

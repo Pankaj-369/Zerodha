@@ -2,54 +2,8 @@ const express = require("express");
 const router = express.Router();
 const verifyToken = require("../middleware/verifyToken");
 const { HoldingsModel } = require("../model/HoldingsModel");
-const { fetchQuote, mapFinnhubQuote } = require("../utils/finnhubClient");
+const { getQuoteOrNull } = require("../utils/quoteCache");
 const { mapToUsSymbol, getCompanyName } = require("../utils/symbolMapper");
-
-// In-memory cache
-const cache = {};
-const CACHE_TTL = 60 * 1000; // 60 seconds
-
-// Fetch quote data with caching
-const getQuoteData = async (symbol) => {
-  const mappedSymbol = mapToUsSymbol(symbol);
-  const now = Date.now();
-
-  // Check cache
-  if (cache[mappedSymbol] && now - cache[mappedSymbol].timestamp < CACHE_TTL) {
-    return cache[mappedSymbol].data;
-  }
-
-  try {
-    const quote = await fetchQuote(mappedSymbol);
-    const mapped = mapFinnhubQuote(quote);
-
-    const data = {
-      // Preserve existing response contract consumed by holdings UI.
-      symbol: mappedSymbol,
-      name: getCompanyName(mappedSymbol),
-      price: mapped.currentPrice || 0,
-      net: (mapped.change ?? 0).toFixed(2),
-      day: (mapped.percent ?? 0).toFixed(2) + "%",
-    };
-
-    // Save to cache
-    cache[mappedSymbol] = {
-      data,
-      timestamp: now,
-    };
-
-    return data;
-  } catch (err) {
-    console.error(`Finnhub quote error for ${mappedSymbol}:`, err.message);
-    return {
-      symbol: mappedSymbol,
-      name: getCompanyName(mappedSymbol),
-      price: 0,
-      net: "0.00",
-      day: "0.00%",
-    };
-  }
-};
 
 // GET route for holdings
 router.get("/", verifyToken, async (req, res) => {
@@ -59,15 +13,24 @@ router.get("/", verifyToken, async (req, res) => {
 
     const enriched = await Promise.all(
       holdings.map(async (h) => {
-        const stock = await getQuoteData(h.symbol);
+        const symbol = mapToUsSymbol(h.symbol);
+        const quote = await getQuoteOrNull(symbol);
+        const avg = Number(h.avgBuyPrice) || 0;
+        // No live price: fall back to the buy price so P&L shows 0 instead of a fake loss.
+        const price = quote ? quote.currentPrice : avg;
+        const netPercent = avg ? ((price - avg) / avg) * 100 : 0; // change since you bought
+        const dayPercent = quote ? quote.percent : 0; // change since yesterday's close
+
         return {
-          name: stock.name,
-          symbol: stock.symbol,
+          name: getCompanyName(symbol),
+          symbol,
           qty: h.qty,
-          avg: h.avgBuyPrice,
-          price: stock.price,
-          net: stock.net,
-          day: stock.day,
+          avg,
+          price,
+          net: netPercent.toFixed(2) + "%",
+          day: dayPercent.toFixed(2) + "%",
+          dayChange: quote ? quote.change : 0,
+          stale: !quote || quote.stale,
         };
       })
     );
