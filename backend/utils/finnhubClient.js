@@ -84,7 +84,17 @@ async function fetchCandles({ symbol, resolution, from, to }) {
   return response.data || {};
 }
 
+// Market news (category "general") or one company's news for a date range.
+async function fetchNews({ symbol, from, to } = {}) {
+  ensureApiKey();
+  const url = symbol ? `${FINNHUB_BASE_URL}/company-news` : `${FINNHUB_BASE_URL}/news`;
+  const params = symbol ? { symbol, from, to, token: getApiKey() } : { category: "general", token: getApiKey() };
+  const response = await axios.get(url, { params, timeout: 8000 });
+  return Array.isArray(response.data) ? response.data : [];
+}
+
 module.exports = {
+  fetchNews,
   fetchQuote,
   mapFinnhubQuote,
   searchSymbols,

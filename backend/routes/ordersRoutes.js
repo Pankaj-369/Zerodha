@@ -1,204 +1,67 @@
-
-
 const express = require("express");
+const mongoose = require("mongoose");
 const router = express.Router();
 const verifyToken = require("../middleware/verifyToken");
-
 const { OrdersModel } = require("../model/OrdersModel");
-const { UsersModel } = require("../model/UsersModel");
-const { HoldingsModel } = require("../model/HoldingsModel");
-const { PositionsModel } = require("../model/PositionsModel");
-const {
-  mapToUsSymbol,
-  getSymbolLookupCandidates,
-  mapProductToUs,
-  getCompanyName,
-} = require("../utils/symbolMapper");
+const { mapToUsSymbol, getCompanyName } = require("../utils/symbolMapper");
+const { placeOrder, cancelOrder, OrderError } = require("../services/orderEngine");
 
-
+// All your orders, newest first.
 router.get("/", verifyToken, async (req, res) => {
   try {
-    const orders = await OrdersModel.find({ userId: req.user.id });
-    // Normalize legacy order symbols for consistent US-market UI display.
-    const normalizedOrders = orders.map((order) => {
-      const mappedSymbol = mapToUsSymbol(order.name);
-      return {
-        ...order.toObject(),
-        name: mappedSymbol,
-        displayName: getCompanyName(mappedSymbol, mappedSymbol),
-      };
-    });
-
-    res.json(normalizedOrders);
+    const orders = await OrdersModel.find({ userId: req.user.id }).sort({ timestamp: -1 }).lean();
+    res.json(
+      orders.map((order) => {
+        const symbol = mapToUsSymbol(order.symbol || order.name);
+        return { ...order, name: symbol, symbol, displayName: getCompanyName(symbol, symbol) };
+      })
+    );
   } catch (err) {
     console.error("Error fetching orders:", err);
     res.status(500).json({ success: false, message: "Error fetching orders" });
   }
 });
 
+// Place an order. For MARKET orders any `price` sent is ignored: the server uses
+// the live price. For LIMIT/STOP, `price` is the limit/trigger price.
 router.post("/new", verifyToken, async (req, res) => {
-  const userId = req.user.id;
-  const {
-    name,
-    qty,
-    price,
-    mode,
-    orderType = "MARKET",
-    symbol,
-    product = "GTC",
-    isPositionSell = false,
-    positionId,
-  } = req.body;
-
-  const normalizedName = mapToUsSymbol(name);
-  const normalizedSymbol = mapToUsSymbol(symbol || name);
-  const normalizedProduct = mapProductToUs(product);
-
-  if (!normalizedName || !qty || !mode || !price) {
-    return res.status(400).json({ success: false, message: "Missing required fields" });
-  }
-
+  const { name, symbol, qty, price, mode, orderType = "MARKET", product = "GTC", positionId, isPositionSell } = req.body;
   try {
-    const user = await UsersModel.findById(userId);
-    if (!user) {
-      return res.status(404).json({ success: false, message: "User not found" });
-    }
-
-    const quantity = Number(qty);
-    const finalPrice = Number(price);
-    const amount = quantity * finalPrice;
-
-    if (isNaN(quantity) || quantity <= 0 || isNaN(finalPrice) || finalPrice <= 0) {
-      return res.status(400).json({ success: false, message: "Invalid qty or price" });
-    }
-
-    // ---------- POSITION SQUARE-OFF LOGIC ----------
-    if ((mode === "SELL" || mode === "SQUAREOFF") && isPositionSell && positionId) {
-      const position = await PositionsModel.findOne({ _id: positionId, userId });
-      if (!position) {
-        return res.status(404).json({ success: false, message: "Position not found" });
-      }
-      if (position.qty < quantity) {
-        return res.status(400).json({ success: false, message: "Not enough quantity in position to square-off" });
-      }
-
-      // Calculate P&L, update user funds
-      const sellAmount = quantity * finalPrice;
-      const buyAmount = quantity * position.price;
-      const pnl = sellAmount - buyAmount;
-
-      user.availableMargin += sellAmount;
-      user.usedMargin -= buyAmount;
-      if (user.usedMargin < 0) user.usedMargin = 0;
-      await user.save();
-
-      // Update or remove position
-      position.qty -= quantity;
-      let positionClosed = false;
-      if (position.qty <= 0) {
-        await PositionsModel.deleteOne({ _id: position._id });
-        positionClosed = true;
-      } else {
-        await position.save();
-      }
-
-      // Record as an Order
-      const status = orderType === "MARKET" ? "EXECUTED" : "PENDING";
-      const newOrder = new OrdersModel({
-        name: normalizedName,
-        qty: quantity,
-        price: finalPrice,
-        mode: "SELL", 
-        type: orderType,
-        status,
-        timestamp: new Date(),
-        userId,
-        positionId,
-      });
-      await newOrder.save();
-
-      return res.status(200).json({
-        success: true,
-        message: "Position squared off successfully",
-        order: newOrder,
-        positionClosed,
-        pnl,
-        funds: {
-          availableMargin: user.availableMargin,
-          usedMargin: user.usedMargin,
-        }
-      });
-    }
-
-    // ----------- HOLDINGS LOGIC (Your old code) -----------
-    if (mode === "BUY") {
-      if (user.availableMargin < amount) {
-        return res.status(400).json({ success: false, message: "Insufficient margin" });
-      }
-      user.availableMargin -= amount;
-      user.usedMargin += amount;
-      user.availableCash -= amount;
-    }
-
-    if (mode === "SELL") {
-      const symbolCandidates = getSymbolLookupCandidates(normalizedSymbol);
-      const holding = await HoldingsModel.findOne({
-        userId,
-        symbol: { $in: symbolCandidates },
-      });
-      if (!holding || holding.qty < quantity) {
-        return res.status(400).json({ success: false, message: "Insufficient holdings to sell" });
-      }
-      holding.qty -= quantity;
-      if (holding.qty === 0) {
-        await HoldingsModel.deleteOne({ _id: holding._id });
-      } else {
-        await holding.save();
-      }
-      user.availableMargin += amount;
-      user.usedMargin -= amount;
-      user.availableCash += amount;
-    }
-
-    const status = orderType === "MARKET" ? "EXECUTED" : "PENDING";
-
-    const newOrder = new OrdersModel({
-      name: normalizedName,
-      qty: quantity,
-      price: finalPrice,
-      mode,
+    const order = await placeOrder({
+      userId: req.user.id,
+      symbol: symbol || name,
+      side: mode === "SQUAREOFF" ? "SELL" : mode,
       type: orderType,
-      status,
-      timestamp: new Date(),
-      userId,
+      qty,
+      price,
+      product,
+      positionId: isPositionSell && mongoose.isValidObjectId(positionId) ? positionId : undefined,
     });
-
-    await newOrder.save();
-    await user.save();
-
-    if (status === "EXECUTED" && mode === "BUY") {
-      const newPosition = new PositionsModel({
-        product: normalizedProduct,
-        name: normalizedName,
-        qty: quantity,
-        price: finalPrice,
-        userId,
-      });
-      await newPosition.save();
-    }
-
-    res.status(200).json({
-      success: true,
-      message: `${orderType} ${mode} order placed successfully`,
-      order: newOrder,
-      funds: {
-        availableMargin: user.availableMargin,
-        usedMargin: user.usedMargin,
-      },
-    });
+    // Only build the message for the order's actual status (a pending order has no fill price yet).
+    let message = "Order placed";
+    if (order.status === "EXECUTED") message = `${order.mode === "BUY" ? "Bought" : "Sold"} ${order.qty} ${order.symbol} at $${Number(order.fillPrice).toFixed(2)}`;
+    else if (order.status === "PENDING") message = order.type === "MARKET"
+      ? `Market ${order.mode.toLowerCase()} order for ${order.symbol} placed. It will fill when the market opens.`
+      : `${order.type} ${order.mode.toLowerCase()} order placed for ${order.symbol}. It will fill when the price condition is met.`;
+    else if (order.status === "REJECTED") message = order.reason;
+    res.status(200).json({ success: order.status !== "REJECTED", message, order });
   } catch (err) {
+    if (err instanceof OrderError) return res.status(400).json({ success: false, message: err.message });
     console.error("Order processing error:", err);
-    res.status(500).json({ success: false, message: "Server error: " + err.message });
+    res.status(500).json({ success: false, message: "Couldn't place the order. Please try again." });
+  }
+});
+
+// Cancel a pending order; its reserved cash or shares are released.
+router.post("/:id/cancel", verifyToken, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: "Order not found." });
+  try {
+    const order = await cancelOrder(req.params.id, req.user.id);
+    res.json({ success: true, message: `Cancelled your ${order.symbol} order`, order });
+  } catch (err) {
+    if (err instanceof OrderError) return res.status(400).json({ success: false, message: err.message });
+    console.error("Cancel error:", err);
+    res.status(500).json({ success: false, message: "Couldn't cancel the order. Please try again." });
   }
 });
 

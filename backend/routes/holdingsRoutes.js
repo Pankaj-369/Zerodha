@@ -25,6 +25,7 @@ router.get("/", verifyToken, async (req, res) => {
           name: getCompanyName(symbol),
           symbol,
           qty: h.qty,
+          reservedQty: h.reservedQty || 0, // held by open sell orders
           avg,
           price,
           net: netPercent.toFixed(2) + "%",
