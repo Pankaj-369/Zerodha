@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const { UsersModel } = require("../model/UsersModel");
 const { WatchListModel } = require("../model/WatchListModel");
+const { addToWatchlist } = require("../utils/watchlistStore");
 
 const router = express.Router();
 const secret = process.env.JWT_SECRET;
@@ -21,13 +22,9 @@ const getDefaultWatchlist = () => [
   { symbol: "V", name: "Visa Inc." },
 ];
 
+// Safe to call twice at once: only missing symbols are added.
 async function seedDefaultWatchlist(userId) {
-  const defaultWatchlist = getDefaultWatchlist();
-  const watchlistDocs = defaultWatchlist.map((item) => ({
-    ...item,
-    userId,
-  }));
-  await WatchListModel.insertMany(watchlistDocs);
+  await addToWatchlist(userId, getDefaultWatchlist());
 }
 
 function buildAuthResponse(user, expiresIn = "1d") {

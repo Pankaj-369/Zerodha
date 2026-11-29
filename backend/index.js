@@ -3,7 +3,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const bodyParser = require("body-parser");
-require("./squareoff.js");
+const { startSquareOffSchedule } = require("./squareoff.js");
 const { searchSymbols, fetchCandles } = require("./utils/finnhubClient");
 const { mapToUsSymbol } = require("./utils/symbolMapper");
 const { getQuote } = require("./utils/quoteCache");
@@ -15,6 +15,12 @@ const holdingsRoutes = require("./routes/holdingsRoutes");
 const positionsRoutes = require("./routes/positionsRoutes");
 const watchlistRoutes = require("./routes/watchlistRoutes");
 const stockRoutes = require("./routes/stock.js");
+const streamRoutes = require("./routes/stream.js");
+const newsRoutes = require("./routes/news.js");
+const { priceFeed } = require("./utils/priceFeed");
+const { engine } = require("./services/orderEngine");
+const { marketStatus } = require("./utils/market");
+const { cleanUpWatchlistDuplicates } = require("./utils/watchlistStore");
 
 const PORT = process.env.PORT || 3002;
 const app = express();
@@ -46,8 +52,15 @@ app.use(express.json());
 
 mongoose
   .connect(process.env.MONGO_URL)
-  .then(() => console.log("Connected to MongoDB"))
-  .catch((err) => console.error("MongoDB connection error:", err));
+  .then(async () => {
+    console.log("Connected to MongoDB");
+    await cleanUpWatchlistDuplicates(); // one-time fix for doubled watchlists
+    priceFeed.start(); // live prices over Finnhub's WebSocket
+    await engine.start(); // fills, cancels and expires orders
+    startSquareOffSchedule(); // 4 PM New York: close DAY positions, move GTC to holdings
+    console.log("Order engine running");
+  })
+  .catch((err) => console.error("Startup error (database, price feed or order engine):", err));
 
 app.use("/", authRoutes);
 app.use("/funds", fundsRoutes);
@@ -56,6 +69,13 @@ app.use("/holdings", holdingsRoutes);
 app.use("/positions", positionsRoutes);
 app.use("/watchlist", watchlistRoutes);
 app.use("/api/stock", stockRoutes);
+app.use("/stream", streamRoutes);
+app.use("/news", newsRoutes);
+
+// Is the US market open, and is the live feed connected?
+app.get("/market/status", (req, res) => {
+  res.json({ ...marketStatus(), feed: priceFeed.status() });
+});
 
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok" });

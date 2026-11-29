@@ -26,7 +26,14 @@ router.get("/", verifyToken, async (req, res) => {
     const userId = req.user.id;
 
     // Step 1: Fetch user's saved stocks
-    const watchlist = await WatchListModel.find({ userId });
+    // Older data can hold the same stock under a legacy and a US symbol; show it once.
+    const seen = new Set();
+    const watchlist = (await WatchListModel.find({ userId })).filter((item) => {
+      const s = mapToUsSymbol(item.symbol);
+      if (seen.has(s)) return false;
+      seen.add(s);
+      return true;
+    });
 
     // Step 2: Fetch live price for each stock
     const enrichedWatchlist = await Promise.all(
@@ -57,7 +64,6 @@ router.post("/add", verifyToken, async (req, res) => {
   const mappedSymbol = mapToUsSymbol(symbol);
   const symbolCandidates = getSymbolLookupCandidates(mappedSymbol);
 
-  console.log("Adding to watchlist:", { userId, symbol: mappedSymbol, name });
 
   if (!mappedSymbol || !name) {
     return res.status(400).json({ success: false, message: "Missing fields" });
@@ -80,6 +86,7 @@ router.post("/add", verifyToken, async (req, res) => {
     await newItem.save();
     res.json({ success: true, message: "Added to watchlist" });
   } catch (err) {
+    if (err.code === 11000) return res.json({ success: false, message: "Already in watchlist" });
     console.error("Error adding to watchlist", err);
     res.status(500).json({ success: false, message: "Server error" });
   }
@@ -92,7 +99,7 @@ router.delete("/remove", verifyToken, async (req, res) => {
 
   try {
     // Match both legacy and mapped symbols without requiring DB migration.
-    await WatchListModel.findOneAndDelete({
+    await WatchListModel.deleteMany({
       userId,
       symbol: { $in: symbolCandidates },
     });
