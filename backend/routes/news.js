@@ -16,6 +16,11 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 
 function tidy(items) {
   const seen = new Set();
+  // Publishers attach their logo to every story that has no photo (e.g. Reuters).
+  // An image URL used by 2+ stories is a logo, not a photo, so we drop it.
+  const imageUses = new Map();
+  for (const n of items) if (n && n.image) imageUses.set(n.image, (imageUses.get(n.image) || 0) + 1);
+  const isPhoto = (url) => /^https:\/\//.test(url || "") && imageUses.get(url) === 1;
   return items
     .filter((n) => n && n.headline && n.url && /^https?:\/\//.test(n.url))
     .filter((n) => !seen.has(n.headline) && seen.add(n.headline))
@@ -27,7 +32,7 @@ function tidy(items) {
       summary: (n.summary || "").slice(0, 280),
       source: n.source,
       url: n.url,
-      image: /^https:\/\//.test(n.image || "") ? n.image : null,
+      image: isPhoto(n.image) ? n.image : null,
       datetime: n.datetime ? n.datetime * 1000 : null,
       related: n.related || "",
     }));
