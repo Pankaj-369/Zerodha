@@ -3,6 +3,9 @@ import GeneralContext from "./GeneralContext";
 import { api, useApi, refreshAll, errorText } from "../api";
 import { formatUSD } from "../utils/formatters";
 import { Sheet } from "./ui";
+import { useLivePrice, useLiveStatus } from "../live";
+
+const BUFFER = 0.05; // matches the server: extra held for stop orders and after-hours market orders
 
 const TYPES = [
   { key: "MARKET", label: "Market" },
@@ -10,7 +13,10 @@ const TYPES = [
   { key: "STOP", label: "Stop" },
 ];
 
-const BuyActionWindow = ({ uid, currentPrice }) => {
+const BuyActionWindow = ({ uid, currentPrice: initialPrice }) => {
+  const live = useLivePrice(uid);
+  const currentPrice = live?.price || initialPrice;
+  const marketOpen = useLiveStatus().market?.open !== false;
   const { closeBuyWindow, notify } = useContext(GeneralContext);
   const funds = useApi("/funds");
   const [qty, setQty] = useState("1");
@@ -24,21 +30,24 @@ const BuyActionWindow = ({ uid, currentPrice }) => {
   const quantity = Number(qty);
   const unitPrice = isMarket ? Number(currentPrice) || 0 : Number(price);
   const total = quantity > 0 && unitPrice > 0 ? quantity * unitPrice : 0;
+  const needsBuffer = orderType === "STOP" || (isMarket && !marketOpen);
+  const held = needsBuffer ? total * (1 + BUFFER) : total;
   const available = funds.data?.availableMargin;
-  const short = available !== undefined && total > available;
+  const short = available !== undefined && held > available;
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     if (!Number.isInteger(quantity) || quantity < 1) return setError("Enter a whole number of shares (1 or more).");
     if (!(unitPrice > 0)) return setError(isMarket ? "No live price right now. Try again in a moment." : "Enter a valid price.");
-    if (short) return setError(`Not enough funds. You need ${formatUSD(total)} but have ${formatUSD(available)}.`);
+    if (short) return setError(`Not enough funds. This order holds ${formatUSD(held)} but you have ${formatUSD(available)}.`);
 
     setBusy(true);
     try {
+      // For MARKET orders the server ignores this price and uses the live one.
       const res = await api.post("/orders/new", { name: uid, qty: quantity, price: unitPrice, mode: "BUY", orderType, product });
       if (res.data.success === false) throw new Error(res.data.message);
-      notify(isMarket ? `Bought ${quantity} ${uid}` : `${orderType} buy order placed for ${uid}`, "success");
+      notify(res.data.message || `Order placed for ${uid}`, res.data.order?.status === "EXECUTED" ? "success" : "info");
       refreshAll();
       closeBuyWindow();
     } catch (err) {
@@ -86,10 +95,16 @@ const BuyActionWindow = ({ uid, currentPrice }) => {
             </select>
           </div>
 
-          {isMarket && <div className="notice notice-info">Buys right away at the current market price.</div>}
+          <div className="notice notice-info">
+            {isMarket && marketOpen && "Buys right away at the live market price."}
+            {isMarket && !marketOpen && "The market is closed. Your order will wait and buy at the opening price. 5% extra is held in case it opens higher; the rest comes back."}
+            {orderType === "LIMIT" && "Buys only if the price falls to your limit or lower. The cash is held until it fills or you cancel."}
+            {orderType === "STOP" && "Buys once the price rises to your trigger, e.g. to enter on a breakout. 5% extra is held in case the price jumps past it."}
+          </div>
 
           <div className="summary-box">
             <div className="kv"><span>Estimated cost</span><span>{formatUSD(total)}</span></div>
+            {needsBuffer && <div className="kv"><span>Held until filled</span><span>{formatUSD(held)}</span></div>}
             <div className="kv"><span>Available funds</span><span className={short ? "down" : ""}>{available === undefined ? "…" : formatUSD(available)}</span></div>
           </div>
 
@@ -99,7 +114,7 @@ const BuyActionWindow = ({ uid, currentPrice }) => {
         <div className="sheet-foot">
           <button type="button" className="btn btn-ghost" onClick={closeBuyWindow}>Cancel</button>
           <button type="submit" className="btn btn-buy" disabled={busy}>
-            {busy ? <span className="spinner" /> : isMarket ? "Buy now" : "Place order"}
+            {busy ? <span className="spinner" /> : isMarket && marketOpen ? "Buy now" : "Place order"}
           </button>
         </div>
       </form>

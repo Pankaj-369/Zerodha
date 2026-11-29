@@ -53,7 +53,8 @@ const Funds = () => {
         <section className="card card-pad">
           <h2 className="section-title">Equity</h2>
           {row("Available to trade", data?.availableMargin, true)}
-          {row("Used in open orders & positions", data?.usedMargin)}
+          {row("Invested + held by open orders", data?.usedMargin)}
+          {data?.reservedForOrders > 0 && row("  of which held by open buy orders", data.reservedForOrders)}
           {row("Opening balance", data?.openingBalance)}
         </section>
 

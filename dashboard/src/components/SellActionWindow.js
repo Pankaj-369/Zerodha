@@ -3,6 +3,7 @@ import GeneralContext from "./GeneralContext";
 import { api, refreshAll, errorText } from "../api";
 import { formatUSD, formatSignedUSD, trend } from "../utils/formatters";
 import { Sheet, Skeleton } from "./ui";
+import { useLivePrice, useLiveStatus } from "../live";
 
 const TYPES = [
   { key: "MARKET", label: "Market" },
@@ -11,30 +12,39 @@ const TYPES = [
 ];
 
 // mode "holdings": sell shares you own. mode "positions": exit an open position.
-const SellActionWindow = ({ uid, currentPrice, mode = "holdings", position }) => {
+const SellActionWindow = ({ uid, currentPrice: initialPrice, mode = "holdings", position }) => {
+  const live = useLivePrice(uid);
+  const currentPrice = live?.price || initialPrice;
+  const marketOpen = useLiveStatus().market?.open !== false;
   const { closeSellWindow, notify } = useContext(GeneralContext);
   const fromPosition = mode === "positions" && position;
-  const [available, setAvailable] = useState(fromPosition ? position.qty : null);
+  // Only free shares can be sold: not ones already held by another open sell order.
+  const [available, setAvailable] = useState(fromPosition ? position.qty - (position.reservedQty || 0) : null);
   const [avg, setAvg] = useState(fromPosition ? position.price : 0);
-  const [qty, setQty] = useState(fromPosition ? String(position.qty) : "1");
+  const [qty, setQty] = useState(fromPosition ? String(Math.max(position.qty - (position.reservedQty || 0), 0)) : "1");
   const [orderType, setOrderType] = useState("MARKET");
   const [price, setPrice] = useState(currentPrice ? String(currentPrice) : "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Selling from holdings: look up how many shares you own.
+  // Selling from the watchlist/holdings: look up your free shares (holdings first,
+  // then today's positions, the same order the server uses).
   useEffect(() => {
     if (fromPosition) return;
     let alive = true;
-    api
-      .get("/holdings")
-      .then((res) => {
-        const h = (res.data || []).find((x) => x.symbol === uid);
+    (async () => {
+      try {
+        const [h, p] = await Promise.all([api.get("/holdings"), api.get("/positions")]);
         if (!alive) return;
-        setAvailable(h ? h.qty : 0);
-        setAvg(h ? h.avg : 0);
-      })
-      .catch(() => alive && setAvailable(0));
+        const holding = (h.data || []).find((x) => x.symbol === uid && x.qty - (x.reservedQty || 0) > 0);
+        const pos = (p.data || []).find((x) => x.name === uid && x.qty - (x.reservedQty || 0) > 0);
+        const lot = holding ? { free: holding.qty - (holding.reservedQty || 0), avg: holding.avg } : pos ? { free: pos.qty - (pos.reservedQty || 0), avg: pos.price } : null;
+        setAvailable(lot ? lot.free : 0);
+        setAvg(lot ? lot.avg : 0);
+      } catch {
+        if (alive) setAvailable(0);
+      }
+    })();
     return () => { alive = false; };
   }, [uid, fromPosition]);
 
@@ -58,7 +68,7 @@ const SellActionWindow = ({ uid, currentPrice, mode = "holdings", position }) =>
     try {
       const res = await api.post("/orders/new", body);
       if (res.data.success === false) throw new Error(res.data.message);
-      notify(fromPosition ? `Exited ${quantity} ${uid}` : isMarket ? `Sold ${quantity} ${uid}` : `${orderType} sell order placed for ${uid}`, "success");
+      notify(res.data.message || `Order placed for ${uid}`, res.data.order?.status === "EXECUTED" ? "success" : "info");
       refreshAll();
       closeSellWindow();
     } catch (err) {
@@ -85,15 +95,15 @@ const SellActionWindow = ({ uid, currentPrice, mode = "holdings", position }) =>
           {loading ? (
             <div style={{ display: "grid", gap: 10, paddingBottom: 14 }}><Skeleton height={36} /><Skeleton height={36} /><Skeleton height={60} /></div>
           ) : nothingToSell ? (
-            <div className="notice notice-warn">You don't own any {uid} shares yet. Buy some first to be able to sell.</div>
+            <div className="notice notice-warn">You have no free {uid} shares to sell. Either you don't own any, or they're all held by another open sell order.</div>
           ) : (
             <>
               <div className="summary-box">
-                <div className="kv"><span>You own</span><span>{available} share{available === 1 ? "" : "s"}</span></div>
+                <div className="kv"><span>Free to sell</span><span>{available} share{available === 1 ? "" : "s"}</span></div>
                 <div className="kv"><span>Average buy price</span><span>{formatUSD(avg)}</span></div>
               </div>
 
-              {!fromPosition && (
+              {(
                 <div className="segmented" role="tablist" aria-label="Order type">
                   {TYPES.map((t) => (
                     <button type="button" key={t.key} className={orderType === t.key ? "active" : ""} onClick={() => { setOrderType(t.key); setError(""); }} role="tab" aria-selected={orderType === t.key}>
@@ -114,6 +124,13 @@ const SellActionWindow = ({ uid, currentPrice, mode = "holdings", position }) =>
                 </div>
               </div>
 
+              <div className="notice notice-info">
+                {isMarket && marketOpen && "Sells right away at the live market price."}
+                {isMarket && !marketOpen && "The market is closed. Your order will wait and sell at the opening price."}
+                {orderType === "LIMIT" && "Sells only if the price rises to your limit or higher."}
+                {orderType === "STOP" && "Stop-loss: sells once the price falls to your trigger, to limit a loss."}
+                {" The shares are held until it fills or you cancel."}
+              </div>
               <div className="summary-box">
                 <div className="kv"><span>You'll receive</span><span>{formatUSD(total)}</span></div>
                 <div className="kv"><span>Profit / loss</span><span className={trend(pnl)}>{formatSignedUSD(pnl)}</span></div>
@@ -128,7 +145,7 @@ const SellActionWindow = ({ uid, currentPrice, mode = "holdings", position }) =>
           <button type="button" className="btn btn-ghost" onClick={closeSellWindow}>{nothingToSell ? "Close" : "Cancel"}</button>
           {!nothingToSell && (
             <button type="submit" className="btn btn-sell" disabled={busy || loading}>
-              {busy ? <span className="spinner" /> : fromPosition ? "Exit position" : isMarket ? "Sell now" : "Place order"}
+              {busy ? <span className="spinner" /> : !isMarket || !marketOpen ? "Place order" : fromPosition ? "Exit position" : "Sell now"}
             </button>
           )}
         </div>

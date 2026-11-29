@@ -5,12 +5,16 @@ import GeneralContext from "./GeneralContext";
 import { api, useApi, errorText } from "../api";
 import { formatUSD, formatPercent, trend } from "../utils/formatters";
 import { Skeleton, ErrorNote } from "./ui";
+import { useLivePrices, useFlash } from "../live";
 
 const MAX_ITEMS = 50;
 
 const WatchList = ({ standalone = false }) => {
   const { data, loading, error, reload } = useApi("/watchlist", { initial: [], pollMs: 60000 });
-  const watchlist = data || [];
+  const saved = data || [];
+  // Lay live prices over the saved list (falls back to the last fetched price).
+  const live = useLivePrices(saved.map((s) => s.symbol));
+  const watchlist = saved.map((s) => (live[s.symbol] ? { ...s, price: live[s.symbol].price, percent: live[s.symbol].percent } : s));
   const { notify } = useContext(GeneralContext);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState([]);
@@ -138,6 +142,7 @@ const WatchListItem = ({ stock, open, onToggle, onRemove }) => {
   const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
   const navigate = useNavigate();
   const hasPrice = Number.isFinite(stock.price) && stock.price > 0;
+  const flash = useFlash(stock.price);
 
   return (
     <li className={`wl-item ${open ? "open" : ""}`} onClick={onToggle}>
@@ -146,7 +151,7 @@ const WatchListItem = ({ stock, open, onToggle, onRemove }) => {
         <span>{stock.name}</span>
       </div>
       <div className="wl-price">
-        <strong>{hasPrice ? formatUSD(stock.price) : "—"}</strong>
+        <strong className={flash}>{hasPrice ? formatUSD(stock.price) : "—"}</strong>
         <span className={trend(stock.percent)}>{hasPrice ? formatPercent(stock.percent) : "no price"}</span>
       </div>
       <div className="wl-actions" onClick={(e) => e.stopPropagation()}>

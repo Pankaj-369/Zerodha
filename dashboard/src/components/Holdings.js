@@ -6,11 +6,20 @@ import PortfolioTabs from "./PortfolioTabs";
 import { useApi } from "../api";
 import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
 import { Empty, ErrorNote, SkeletonRows } from "./ui";
+import { useLivePrices } from "../live";
 
 const Holdings = () => {
   const { data, loading, error, reload } = useApi("/holdings", { initial: [], pollMs: 60000 });
   const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
-  const holdings = data || [];
+  const saved = data || [];
+  // Live prices update LTP, P&L, net and day change as trades happen.
+  const live = useLivePrices(saved.map((h) => h.symbol));
+  const holdings = saved.map((h) => {
+    const l = live[h.symbol];
+    if (!l) return h;
+    const net = h.avg ? ((l.price - h.avg) / h.avg) * 100 : 0;
+    return { ...h, price: l.price, dayChange: l.change, day: l.percent.toFixed(2) + "%", net: net.toFixed(2) + "%", stale: false };
+  });
 
   const invested = holdings.reduce((s, x) => s + x.avg * x.qty, 0);
   const current = holdings.reduce((s, x) => s + x.price * x.qty, 0);
@@ -63,7 +72,7 @@ const Holdings = () => {
                           <td data-label="Instrument">
                             <div className="instrument">
                               <strong>{s.symbol}</strong>
-                              <span>{s.name}{s.stale ? " · price delayed" : ""}</span>
+                              <span>{s.name}{s.stale ? " · price delayed" : ""}{s.reservedQty ? ` · ${s.reservedQty} in open orders` : ""}</span>
                             </div>
                           </td>
                           <td data-label="Qty">{s.qty}</td>

@@ -5,11 +5,17 @@ import PortfolioTabs from "./PortfolioTabs";
 import { useApi } from "../api";
 import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
 import { Empty, ErrorNote, SkeletonRows } from "./ui";
+import { useLivePrices } from "../live";
 
 const Positions = () => {
   const { data, loading, error, reload } = useApi("/positions", { initial: [], pollMs: 60000 });
   const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
-  const positions = data || [];
+  const saved = data || [];
+  const live = useLivePrices(saved.map((p) => p.name));
+  const positions = saved.map((p) => {
+    const l = live[p.name];
+    return l ? { ...p, LTP: l.price, day: String(l.change) } : p;
+  });
 
   const totalPnl = positions.reduce((s, x) => s + (x.LTP - x.price) * x.qty, 0);
 
@@ -52,7 +58,7 @@ const Positions = () => {
                       const day = Number(s.day);
                       return (
                         <tr key={s._id}>
-                          <td data-label="Instrument"><div className="instrument"><strong>{s.name}</strong></div></td>
+                          <td data-label="Instrument"><div className="instrument"><strong>{s.name}</strong>{s.reservedQty > 0 && <span>{s.reservedQty} in open orders</span>}</div></td>
                           <td data-label="Product"><span className="badge badge-accent">{s.product}</span></td>
                           <td data-label="Qty">{s.qty}</td>
                           <td data-label="Buy price">{formatUSD(s.price)}</td>

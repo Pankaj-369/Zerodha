@@ -3,6 +3,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import { HomeOutlined, ListAlt, ReceiptLongOutlined, PieChartOutline, AccountBalanceWalletOutlined } from "@mui/icons-material";
 import { useApi, logout, currentUser } from "../api";
 import { formatUSD, formatPercent, trend } from "../utils/formatters";
+import { useLivePrices, useLiveStatus, useFlash } from "../live";
 
 const NAV = [
   { name: "Dashboard", path: "/", end: true },
@@ -14,26 +15,42 @@ const NAV = [
 
 // Free Finnhub plans have no index quotes, so these are the ETFs that track the indices.
 const INDICES = [
-  { key: "sp500", label: "S&P 500", hint: "via SPY ETF" },
-  { key: "dowJones", label: "Dow", hint: "via DIA ETF" },
+  { key: "sp500", symbol: "SPY", label: "S&P 500", hint: "via SPY ETF" },
+  { key: "dowJones", symbol: "DIA", label: "Dow", hint: "via DIA ETF" },
 ];
 
+function IndexItem({ label, hint, value, change }) {
+  const flash = useFlash(value);
+  return (
+    <div className="index" title={`${label} ${hint}`}>
+      <span className="index-name">{label}</span>
+      <span className={`index-value num ${flash}`}>{value ? formatUSD(value) : "—"}</span>
+      <span className={`index-change num ${trend(change)}`}>{value ? formatPercent(change) : ""}</span>
+    </div>
+  );
+}
+
 function Indices() {
-  const { data } = useApi("/indices", { pollMs: 60000 });
+  const { data } = useApi("/indices");
+  const live = useLivePrices(INDICES.map((i) => i.symbol));
   return (
     <div className="indices">
-      {INDICES.map(({ key, label, hint }) => {
-        const d = data?.[key] || { value: 0, change: 0 };
-        return (
-          <div className="index" key={key} title={`${label} ${hint}`}>
-            <span className="index-name">{label}</span>
-            <span className="index-value num">{d.value ? formatUSD(d.value) : "—"}</span>
-            <span className={`index-change num ${trend(d.change)}`}>{d.value ? formatPercent(d.change) : ""}</span>
-          </div>
-        );
+      {INDICES.map(({ key, symbol, label, hint }) => {
+        const l = live[symbol];
+        const d = data?.[key] || {};
+        return <IndexItem key={key} label={label} hint={hint} value={l?.price || d.value} change={l ? l.percent : d.change} />;
       })}
     </div>
   );
+}
+
+// "Live" while trades are streaming, otherwise market closed / reconnecting.
+function LiveBadge() {
+  const { market, connected, streaming } = useLiveStatus();
+  if (!connected) return <span className="live-badge off" title="Reconnecting to live prices">● Reconnecting</span>;
+  if (streaming) return <span className="live-badge on" title="Prices update in real time">● Live</span>;
+  if (market && !market.open) return <span className="live-badge off" title="US market hours: 9:30 AM – 4:00 PM New York">● Market closed</span>;
+  return <span className="live-badge delayed" title="Prices refresh every 30 seconds">● Delayed</span>;
 }
 
 function Profile() {
@@ -90,9 +107,10 @@ export default function TopBar() {
     <>
       <header className="topbar">
         <NavLink to="/" className="brand" aria-label="Dashboard home">
-          <img src="logo.png" alt="" />
+          <img src={`${process.env.PUBLIC_URL}/logo.png`} alt="" />
         </NavLink>
         <Indices />
+        <LiveBadge />
         <nav className="nav" aria-label="Main">
           {NAV.map((item) => (
             <NavLink key={item.path} to={item.path} end={item.end}>

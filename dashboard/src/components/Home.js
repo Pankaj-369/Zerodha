@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import Dashboard from "./Dashboard";
 import TopBar from "./TopBar";
 import PrivateRoute from "./PrivateRoute";
+import { LivePriceProvider } from "../live";
 
 // The login page sends the token in the URL (?token=...&user=...).
 // Save it, then remove it from the address bar so it isn't left in history.
@@ -21,10 +22,12 @@ const Home = () => {
 
   return (
     <PrivateRoute>
-      <div className="app">
-        <TopBar />
-        <Dashboard />
-      </div>
+      <LivePriceProvider>
+        <div className="app">
+          <TopBar />
+          <Dashboard />
+        </div>
+      </LivePriceProvider>
     </PrivateRoute>
   );
 };

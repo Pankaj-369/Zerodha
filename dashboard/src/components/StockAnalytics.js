@@ -6,6 +6,8 @@ import GeneralContext from "./GeneralContext";
 import { useApi } from "../api";
 import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
 import { Skeleton, ErrorNote } from "./ui";
+import { useLivePrice, useFlash } from "../live";
+import News from "./News";
 
 const RANGES = [
   { key: "1mo", label: "1M" },
@@ -21,13 +23,17 @@ const StockAnalytics = () => {
   const quote = useApi(`/api/stock/live/${symbol}`, { pollMs: 60000 });
   const history = useApi(`/history/${symbol}?range=${range}&interval=1d`, { initial: [] });
 
-  const q = quote.data;
+  const live = useLivePrice(symbol);
+  // Live trades update the price and today's change; open/high/low come from the quote.
+  const q = quote.data && live ? { ...quote.data, price: live.price, change: live.change, percent: live.percent, high: Math.max(quote.data.high || 0, live.price), low: quote.data.low ? Math.min(quote.data.low, live.price) : live.price } : quote.data;
+  const flash = useFlash(q?.price);
   const points = Array.isArray(history.data) ? history.data : [];
   const estimated = history.headers?.["x-data-source"] === "estimated";
   const color = (q?.change ?? 0) >= 0 ? "#0f8a4f" : "#d23f3f";
 
   return (
-    <div className="page">
+    <div className="page page-wide analytics">
+      <div className="analytics-main">
       <button className="back-link" onClick={() => navigate(-1)}><ArrowBack fontSize="small" /> Back</button>
 
       <div className="quote-head">
@@ -35,7 +41,7 @@ const StockAnalytics = () => {
           <h1 className="page-title">{symbol}</h1>
           <p className="page-sub">{q?.name || " "}</p>
           <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginTop: 6 }}>
-            <span className="quote-price">{q ? formatUSD(q.price) : <Skeleton width={140} height={30} />}</span>
+            <span className={`quote-price ${flash}`}>{q ? formatUSD(q.price) : <Skeleton width={140} height={30} />}</span>
             {q && <span className={`num ${trend(q.change)}`}>{formatSignedUSD(q.change)} ({formatPercent(q.percent)}) today</span>}
           </div>
         </div>
@@ -97,6 +103,10 @@ const StockAnalytics = () => {
           <p className="muted">No price history available for {symbol} right now.</p>
         )}
       </section>
+      </div>
+      <aside className="analytics-rail">
+        <News symbol={symbol} limit={8} />
+      </aside>
     </div>
   );
 };
