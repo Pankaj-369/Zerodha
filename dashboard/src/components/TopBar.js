@@ -1,70 +1,108 @@
-import React, { useEffect, useState } from "react";
-import Menu from "./Menu";
-import { formatUSD } from "../utils/formatters";
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+import React, { useEffect, useRef, useState } from "react";
+import { NavLink, useLocation } from "react-router-dom";
+import { HomeOutlined, ListAlt, ReceiptLongOutlined, PieChartOutline, AccountBalanceWalletOutlined } from "@mui/icons-material";
+import { useApi, logout, currentUser } from "../api";
+import { formatUSD, formatPercent, trend } from "../utils/formatters";
 
-const DEFAULT_INDEX = { value: 0, change: 0 };
+const NAV = [
+  { name: "Dashboard", path: "/", end: true },
+  { name: "Orders", path: "/orders" },
+  { name: "Holdings", path: "/holdings" },
+  { name: "Positions", path: "/positions" },
+  { name: "Funds", path: "/funds" },
+];
 
-export default function TopBar() {
-  const [sp500, setSp500] = useState(DEFAULT_INDEX);
-  const [dowJones, setDowJones] = useState(DEFAULT_INDEX);
+// Free Finnhub plans have no index quotes, so these are the ETFs that track the indices.
+const INDICES = [
+  { key: "sp500", label: "S&P 500", hint: "via SPY ETF" },
+  { key: "dowJones", label: "Dow", hint: "via DIA ETF" },
+];
+
+function Indices() {
+  const { data } = useApi("/indices", { pollMs: 60000 });
+  return (
+    <div className="indices">
+      {INDICES.map(({ key, label, hint }) => {
+        const d = data?.[key] || { value: 0, change: 0 };
+        return (
+          <div className="index" key={key} title={`${label} ${hint}`}>
+            <span className="index-name">{label}</span>
+            <span className="index-value num">{d.value ? formatUSD(d.value) : "—"}</span>
+            <span className={`index-change num ${trend(d.change)}`}>{d.value ? formatPercent(d.change) : ""}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Profile() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const user = currentUser();
+  const name = user.username || "Trader";
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const res = await fetch(`${backendUrl}/indices`);
-        const data = await res.json();
-
-        if (!res.ok) {
-          throw new Error(data?.error || "Failed to fetch indices");
-        }
-
-        setSp500(data?.sp500 || DEFAULT_INDEX);
-        setDowJones(data?.dowJones || DEFAULT_INDEX);
-      } catch (err) {
-        console.error("Frontend Fetch Error:", err);
-        setSp500(DEFAULT_INDEX);
-        setDowJones(DEFAULT_INDEX);
-      }
-    };
-
-    fetchData();
-  }, []);
-
-  const renderIndex = (name, data = DEFAULT_INDEX) => {
-    const safeChange = Number.isFinite(data?.change) ? data.change : 0;
-    const safeValue = Number.isFinite(data?.value) ? data.value : 0;
-
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-        <span style={{ fontWeight: "500", fontSize: "14px", marginRight: "4px", color: "#666" }}>{name}</span>
-        <span style={{ marginRight: "4px", fontSize: "16px", color: safeChange >= 0 ? "green" : "red" }}>
-          {formatUSD(safeValue)}
-        </span>
-        <span style={{ color: safeChange >= 0 ? "green" : "red", fontSize: "12px" }}>
-          {safeChange >= 0 ? "+" : "-"} {Math.abs(safeChange).toFixed(2)}%
-        </span>
-      </div>
-    );
-  };
+    if (!open) return undefined;
+    const close = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
 
   return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        padding: "8px 20px",
-        backgroundColor: "#fff",
-        borderBottom: "2px solid #e0e0e0",
-        width: "100%",
-      }}
-    >
-      <div style={{ display: "flex", gap: "40px" }}>
-        {renderIndex("S&P 500", sp500)}
-        {renderIndex("Dow Jones", dowJones)}
-      </div>
-      <Menu />
+    <div className="profile" ref={ref}>
+      <button className="profile-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu">
+        <span className="avatar">{name.slice(0, 2).toUpperCase()}</span>
+        <span className="profile-name">{name}</span>
+      </button>
+      {open && (
+        <div className="profile-menu" role="menu">
+          <div className="who">
+            <strong>{name}</strong>
+            {user.email && <span>{user.email}</span>}
+          </div>
+          <button className="menu-item danger" role="menuitem" onClick={() => logout()}>
+            Log out
+          </button>
+        </div>
+      )}
     </div>
+  );
+}
+
+// Bottom navigation on phones. "Portfolio" covers Holdings and Positions.
+function TabBar() {
+  const { pathname } = useLocation();
+  const portfolio = pathname.startsWith("/holdings") || pathname.startsWith("/positions");
+  return (
+    <nav className="tabbar" aria-label="Main">
+      <NavLink to="/" end><HomeOutlined />Home</NavLink>
+      <NavLink to="/watchlist"><ListAlt />Watchlist</NavLink>
+      <NavLink to="/orders"><ReceiptLongOutlined />Orders</NavLink>
+      <NavLink to="/holdings" className={portfolio ? "active" : undefined}><PieChartOutline />Portfolio</NavLink>
+      <NavLink to="/funds"><AccountBalanceWalletOutlined />Funds</NavLink>
+    </nav>
+  );
+}
+
+export default function TopBar() {
+  return (
+    <>
+      <header className="topbar">
+        <NavLink to="/" className="brand" aria-label="Dashboard home">
+          <img src="logo.png" alt="" />
+        </NavLink>
+        <Indices />
+        <nav className="nav" aria-label="Main">
+          {NAV.map((item) => (
+            <NavLink key={item.path} to={item.path} end={item.end}>
+              {item.name}
+            </NavLink>
+          ))}
+        </nav>
+        <Profile />
+      </header>
+      <TabBar />
+    </>
   );
 }

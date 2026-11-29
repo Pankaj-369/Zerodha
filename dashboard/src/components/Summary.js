@@ -1,209 +1,152 @@
-import React, { useState, useEffect } from "react";
-import "./Summary.css";
-import { AttachMoney, AccountBalance, ShowChart } from "@mui/icons-material";
-import axios from "axios";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { formatUSD } from "../utils/formatters";
+import React from "react";
+import { Link } from "react-router-dom";
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { useApi, currentUser } from "../api";
+import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
+import { marketStatus } from "../utils/market";
+import { Skeleton, ErrorNote, Empty } from "./ui";
 
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+const COLORS = ["#387ed1", "#0f8a4f", "#f2994a", "#9b51e0", "#eb5757", "#2d9cdb", "#27ae60", "#f2c94c"];
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
 
 const Summary = () => {
-  const [stats, setStats] = useState({
-    availableMargin: 0,
-    usedMargin: 0,
-    openingBalance: 0,
-    pnl: 0,
-    pnlPercent: 0,
-    holdingsValue: 0,
-    investment: 0,
-    holdingsCount: 0,
-  });
+  const funds = useApi("/funds");
+  const holdings = useApi("/holdings", { initial: [], pollMs: 60000 });
+  const positions = useApi("/positions", { initial: [], pollMs: 60000 });
+  const name = currentUser().username || "there";
+  const market = marketStatus();
 
-  const [chartData, setChartData] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const loading = holdings.loading || positions.loading || funds.loading;
+  const h = holdings.data || [];
+  const p = positions.data || [];
 
-  const mockPerformanceData = [
-    { day: "Mon", pnl: 5000 },
-    { day: "Tue", pnl: 8200 },
-    { day: "Wed", pnl: 12000 },
-    { day: "Thu", pnl: 9800 },
-    { day: "Fri", pnl: 15500 },
-    { day: "Today", pnl: 18900 },
+  // Everything you own, as one list: holdings (delivered shares) + open positions.
+  const items = [
+    ...h.map((x) => ({ symbol: x.symbol, qty: x.qty, avg: x.avg, price: x.price, dayChange: x.dayChange || 0 })),
+    ...p.map((x) => ({
+      symbol: x.name,
+      qty: x.qty,
+      avg: x.price,
+      price: x.LTP,
+      dayChange: Number.isFinite(Number(x.day)) ? Number(x.day) : 0,
+    })),
   ];
+  const value = items.reduce((s, x) => s + x.qty * x.price, 0);
+  const invested = items.reduce((s, x) => s + x.qty * x.avg, 0);
+  const totalPnl = value - invested;
+  const dayPnl = items.reduce((s, x) => s + x.qty * x.dayChange, 0);
+  const dayBase = value - dayPnl;
 
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true);
+  // Allocation by symbol (a stock can be both a holding and a position).
+  const bySymbol = Object.values(
+    items.reduce((acc, x) => {
+      acc[x.symbol] = acc[x.symbol] || { symbol: x.symbol, value: 0, invested: 0 };
+      acc[x.symbol].value += x.qty * x.price;
+      acc[x.symbol].invested += x.qty * x.avg;
+      return acc;
+    }, {})
+  ).sort((a, b) => b.value - a.value);
 
-      const fundsResponse = await axios.get(`${backendUrl}/funds`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-      const { availableMargin, usedMargin, openingBalance } = fundsResponse.data;
+  const movers = bySymbol
+    .map((x) => ({ ...x, pct: x.invested ? ((x.value - x.invested) / x.invested) * 100 : 0 }))
+    .sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct))
+    .slice(0, 5);
+  const maxMove = Math.max(1, ...movers.map((m) => Math.abs(m.pct)));
 
-      const holdingsResponse = await axios.get(`${backendUrl}/holdings`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-
-      const holdingsValue = holdingsResponse.data.reduce(
-        (sum, holding) => sum + holding.qty * holding.price,
-        0
-      );
-      const investment = holdingsResponse.data.reduce(
-        (sum, holding) => sum + holding.qty * holding.avg,
-        0
-      );
-      const pnl = holdingsValue - investment;
-      const pnlPercent = investment > 0 ? ((pnl / investment) * 100).toFixed(2) : 0;
-
-      setStats({
-        availableMargin,
-        usedMargin,
-        openingBalance,
-        pnl,
-        pnlPercent,
-        holdingsValue,
-        investment,
-        holdingsCount: holdingsResponse.data.length,
-      });
-
-      setChartData(mockPerformanceData);
-    } catch (error) {
-      console.error("Error fetching data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  if (loading) {
-    return (
-      <div className="dashboard">
-        <div className="sidebar"></div>
-        <div className="main-content">
-          <div className="loading-message">Loading dashboard data...</div>
-        </div>
-      </div>
-    );
-  }
+  const stat = (label, val, sub, cls = "") => (
+    <div className="card stat">
+      <div className="stat-label">{label}</div>
+      <div className={`stat-value ${cls}`}>{loading ? <Skeleton width="70%" height={24} /> : val}</div>
+      {sub && <div className={`stat-sub ${cls}`}>{loading ? <Skeleton width="40%" height={12} /> : sub}</div>}
+    </div>
+  );
 
   return (
-    <div className="dashboard">
-      <div className="sidebar">
-        <div className="user-section">
-          <div className="avatar">U</div>
-          <div className="user-details">
-            <h3>Hi, User!</h3>
-            <p className="portfolio-value">{formatUSD(stats.holdingsValue)}</p>
-            <span className="user-status">Portfolio Value</span>
-          </div>
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1 className="hello">{greeting()}, {name}</h1>
+          <p className="page-sub">Here's how your portfolio is doing.</p>
         </div>
-
-        <div className="today-summary">
-          <h4>Today's Summary</h4>
-          <div className="summary-item">
-            <span className="label">P&amp;L</span>
-            <span className={`value ${stats.pnl >= 0 ? "positive" : "negative"}`}>
-              {stats.pnl >= 0 ? "+" : ""}
-              {formatUSD(Math.abs(stats.pnl))}
-            </span>
-          </div>
-          <div className="summary-item">
-            <span className="label">Change</span>
-            <span className={`value ${stats.pnl >= 0 ? "positive" : "negative"}`}>
-              {stats.pnl >= 0 ? "+" : ""}
-              {stats.pnlPercent}%
-            </span>
-          </div>
-        </div>
+        <span className={`badge ${market.open ? "badge-up" : "badge-muted"}`}>● {market.label}</span>
       </div>
 
-      <div className="main-content">
-        <div className="stats-grid">
-          <div className="stat-card">
-            <div className="stat-icon available">
-              <ShowChart />
-            </div>
-            <div className="stat-info">
-              <h5>Available Margin</h5>
-              <h3>{formatUSD(stats.availableMargin)}</h3>
-            </div>
+      {(holdings.error || funds.error) && <ErrorNote message={holdings.error || funds.error} onRetry={() => { holdings.reload(); funds.reload(); }} />}
+
+      <div className="grid grid-4" style={{ marginBottom: 16 }}>
+        {stat("Portfolio value", formatUSD(value), `${items.length} position${items.length === 1 ? "" : "s"}`)}
+        {stat("Today's P&L", formatSignedUSD(dayPnl), dayBase ? formatPercent((dayPnl / dayBase) * 100) : "", trend(dayPnl))}
+        {stat("Total P&L", formatSignedUSD(totalPnl), invested ? formatPercent((totalPnl / invested) * 100) : "", trend(totalPnl))}
+        {stat("Available funds", formatUSD(funds.data?.availableMargin), `Used ${formatUSD(funds.data?.usedMargin)}`)}
+      </div>
+
+      <div className="grid grid-2">
+        <section className="card card-pad">
+          <div className="card-head">
+            <h2 className="section-title" style={{ margin: 0 }}>Allocation</h2>
+            <Link to="/holdings" className="btn btn-ghost btn-sm">View holdings</Link>
           </div>
+          {loading ? (
+            <Skeleton height={180} />
+          ) : !bySymbol.length ? (
+            <Empty title="No investments yet" text="Buy a stock from your watchlist to get started." />
+          ) : (
+            <div className="alloc">
+              <div style={{ width: 180, height: 180 }}>
+                <ResponsiveContainer>
+                  <PieChart>
+                    <Pie data={bySymbol} dataKey="value" nameKey="symbol" innerRadius={52} outerRadius={84} paddingAngle={2} stroke="none">
+                      {bySymbol.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    </Pie>
+                    <Tooltip formatter={(v) => formatUSD(v)} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <ul className="alloc-legend">
+                {bySymbol.slice(0, 6).map((x, i) => (
+                  <li key={x.symbol}>
+                    <span className="dot" style={{ background: COLORS[i % COLORS.length] }} />
+                    <span><strong>{x.symbol}</strong> <span className="muted num">{formatUSD(x.value)}</span></span>
+                    <span className="pct">{value ? ((x.value / value) * 100).toFixed(1) : 0}%</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
 
-          <div className="stat-card">
-            <div className="stat-icon used">
-              <AccountBalance />
+        <section className="card card-pad">
+          <h2 className="section-title">Biggest movers in your portfolio</h2>
+          {loading ? (
+            <div className="bar-list">{[1, 2, 3].map((i) => <Skeleton key={i} height={16} />)}</div>
+          ) : !movers.length ? (
+            <p className="muted">Your gainers and losers will show up here.</p>
+          ) : (
+            <div className="bar-list">
+              {movers.map((m) => (
+                <div className="bar-row" key={m.symbol}>
+                  <strong>{m.symbol}</strong>
+                  <div className="bar-track">
+                    <div className="bar-fill" style={{ width: `${(Math.abs(m.pct) / maxMove) * 100}%`, background: m.pct >= 0 ? "var(--up)" : "var(--down)" }} />
+                  </div>
+                  <span className={`num ${trend(m.pct)}`} style={{ textAlign: "right" }}>{formatPercent(m.pct)}</span>
+                </div>
+              ))}
             </div>
-            <div className="stat-info">
-              <h5>Margin Used</h5>
-              <h3>{formatUSD(stats.usedMargin)}</h3>
-            </div>
+          )}
+          <div className="kv" style={{ marginTop: 18 }}>
+            <span>Invested</span>
+            <span>{loading ? "—" : formatUSD(invested)}</span>
           </div>
-
-          <div className="stat-card">
-            <div className="stat-icon balance">
-              <AttachMoney />
-            </div>
-            <div className="stat-info">
-              <h5>Opening Balance</h5>
-              <h3>{formatUSD(stats.openingBalance)}</h3>
-            </div>
+          <div className="kv">
+            <span>Opening balance</span>
+            <span>{funds.data ? formatUSD(funds.data.openingBalance) : "—"}</span>
           </div>
-        </div>
-
-        <div className="performance-chart">
-          <h4>Weekly Performance Trend</h4>
-          <ResponsiveContainer width="100%" height={200}>
-            <LineChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
-              <Line
-                type="monotone"
-                dataKey="pnl"
-                stroke="#3f51b5"
-                strokeWidth={2}
-                dot={{ r: 4 }}
-                activeDot={{ r: 6, fill: "#ff5722" }}
-              />
-              <XAxis dataKey="day" />
-              <YAxis tickFormatter={(value) => formatUSD(value)} domain={["auto", "auto"]} />
-              <Tooltip
-                formatter={(value) => [formatUSD(value), "Value"]}
-                labelFormatter={(label) => `Day: ${label}`}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="holdings-card">
-          <div className="holdings-header">
-            <h3>Holdings ({stats.holdingsCount})</h3>
-            <div className={`pill ${stats.pnl >= 0 ? "positive" : "negative"}`}>
-              {stats.pnl >= 0 ? "+" : ""}
-              {stats.pnlPercent}%
-            </div>
-          </div>
-
-          <div className="holdings-grid">
-            <div className="holding-stat">
-              <h5>Current Value</h5>
-              <h3>{formatUSD(stats.holdingsValue)}</h3>
-            </div>
-
-            <div className="holding-stat">
-              <h5>Investment</h5>
-              <h3>{formatUSD(stats.investment)}</h3>
-            </div>
-
-            <div className="holding-stat">
-              <h5>Total P&amp;L</h5>
-              <h3 className={`${stats.pnl >= 0 ? "positive" : "negative"}`}>
-                {stats.pnl >= 0 ? "+" : ""}
-                {formatUSD(Math.abs(stats.pnl))}
-              </h3>
-            </div>
-          </div>
-        </div>
+        </section>
       </div>
     </div>
   );

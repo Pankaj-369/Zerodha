@@ -1,186 +1,80 @@
-import React, { useState, useEffect } from "react";
+import React, { useContext, useState } from "react";
+import GeneralContext from "./GeneralContext";
+import { api, useApi, refreshAll, errorText } from "../api";
 import { formatUSD } from "../utils/formatters";
-
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+import { ErrorNote, Skeleton } from "./ui";
 
 const Funds = () => {
-  const [funds, setFunds] = useState({
-    available: 0,
-    used: 0,
-    opening: 0,
-  });
-  const [amount, setAmount] = useState("");
+  const { data, loading, error, reload } = useApi("/funds");
+  const { notify } = useContext(GeneralContext);
   const [action, setAction] = useState("add");
+  const [amount, setAmount] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    fetchFunds();
-  }, []);
+  const value = Number(amount);
+  const valid = Number.isFinite(value) && value > 0;
 
-  const fetchFunds = async () => {
-    const token = localStorage.getItem("token");
-    const res = await fetch(`${backendUrl}/funds`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-    const data = await res.json();
-    setFunds({
-      available: data.availableMargin,
-      used: data.usedMargin,
-      opening: data.openingBalance,
-    });
-  };
-
-  const handleSubmit = async () => {
-    const token = localStorage.getItem("token");
-    const route = action === "add" ? "funds/add" : "funds/withdraw";
-
-    const res = await fetch(`${backendUrl}/${route}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ amount: Number(amount) }),
-    });
-
-    const data = await res.json();
-    if (data.success) {
-      fetchFunds();
-    } else {
-      alert(data.message || "Transaction failed");
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    try {
+      const res = await api.post(`/funds/${action === "add" ? "add" : "withdraw"}`, { amount: value });
+      if (res.data.success === false) throw new Error(res.data.message);
+      notify(action === "add" ? `Added ${formatUSD(value)}` : `Withdrew ${formatUSD(value)}`, "success");
+      setAmount("");
+      refreshAll();
+    } catch (err) {
+      notify(err.message && !err.response ? err.message : errorText(err, "Transaction failed"), "error");
+    } finally {
+      setBusy(false);
     }
-    setAmount("");
   };
+
+  const row = (label, v, strong) => (
+    <div className="kv">
+      <span>{label}</span>
+      <span style={strong ? { fontSize: "1.05rem" } : undefined}>{loading ? <Skeleton width={90} /> : formatUSD(v)}</span>
+    </div>
+  );
 
   return (
-    <div className="container-fluid px-5 py-4">
-      <div className="mb-5 text-center">
-        <h2 className="fw-bold">Fund Transfer</h2>
-        <p className="text-muted">Add and withdraw funds using ACH, wire, and card transfers</p>
-
-        <div className="d-flex justify-content-center gap-3 mt-3">
-          <button
-            className="btn btn-success px-4"
-            data-bs-toggle="modal"
-            data-bs-target="#fundModal"
-            onClick={() => setAction("add")}
-          >
-            Add Funds
-          </button>
-          <button
-            className="btn btn-outline-primary px-4"
-            data-bs-toggle="modal"
-            data-bs-target="#fundModal"
-            onClick={() => setAction("withdraw")}
-          >
-            Withdraw
-          </button>
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Funds</h1>
+          <p className="page-sub">Your trading balance. This is a demo account, so no real money moves.</p>
         </div>
       </div>
 
-      <div className="row gx-5">
-        <div className="col-md-8 mb-4">
-          <div className="card shadow-sm p-4">
-            <h4 className="fw-semibold mb-4">Equities</h4>
+      {error && <ErrorNote message={error} onRetry={reload} />}
 
-            <div className="mb-3 row">
-              <div className="col-6">Available margin</div>
-              <div className="col-6 text-end fw-bold">{formatUSD(funds.available)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Used margin</div>
-              <div className="col-6 text-end">{formatUSD(funds.used)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Available cash</div>
-              <div className="col-6 text-end">{formatUSD(funds.available)}</div>
-            </div>
+      <div className="grid grid-2" style={{ alignItems: "start" }}>
+        <section className="card card-pad">
+          <h2 className="section-title">Equity</h2>
+          {row("Available to trade", data?.availableMargin, true)}
+          {row("Used in open orders & positions", data?.usedMargin)}
+          {row("Opening balance", data?.openingBalance)}
+        </section>
 
-            <hr />
-
-            <div className="mb-3 row">
-              <div className="col-6">Opening Balance</div>
-              <div className="col-6 text-end">{formatUSD(funds.opening)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Deposits</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-
-            <div className="mb-3 row">
-              <div className="col-6">Initial Margin</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Maintenance Margin</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Exposure</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Options premium</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-
-            <hr />
-
-            <div className="mb-3 row">
-              <div className="col-6">Collateral (Cash Equivalents)</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-            <div className="mb-3 row">
-              <div className="col-6">Collateral (Securities)</div>
-              <div className="col-6 text-end">{formatUSD(0)}</div>
-            </div>
-            <div className="row">
-              <div className="col-6 fw-bold">Total Collateral</div>
-              <div className="col-6 text-end fw-bold">{formatUSD(0)}</div>
-            </div>
+        <section className="card card-pad">
+          <div className="segmented" role="tablist">
+            <button className={action === "add" ? "active" : ""} onClick={() => setAction("add")} role="tab" aria-selected={action === "add"}>Add funds</button>
+            <button className={action === "withdraw" ? "active" : ""} onClick={() => setAction("withdraw")} role="tab" aria-selected={action === "withdraw"}>Withdraw</button>
           </div>
-        </div>
-
-        <div className="col-md-4 mb-4">
-          <div className="card shadow-sm text-center p-4">
-            <p className="mb-3">You do not have an options account enabled</p>
-            <button className="btn btn-outline-primary">Enable Account</button>
-          </div>
-        </div>
-      </div>
-
-      <div
-        className="modal fade"
-        id="fundModal"
-        tabIndex="-1"
-        aria-labelledby="fundModalLabel"
-        aria-hidden="true"
-      >
-        <div className="modal-dialog modal-dialog-centered">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h5 className="modal-title" id="fundModalLabel">
-                {action === "add" ? "Add Funds" : "Withdraw Funds"}
-              </h5>
-              <button type="button" className="btn-close" data-bs-dismiss="modal"></button>
+          <form onSubmit={submit}>
+            <div className="field">
+              <label htmlFor="amount">Amount (USD)</label>
+              <input id="amount" className="input" type="number" min="1" step="0.01" inputMode="decimal" placeholder="e.g. 5000" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
-            <div className="modal-body">
-              <input
-                type="number"
-                className="form-control"
-                placeholder="Enter amount in USD"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
-            </div>
-            <div className="modal-footer">
-              <button className="btn btn-primary" data-bs-dismiss="modal" onClick={handleSubmit}>
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
+            {action === "withdraw" && data && valid && value > data.availableMargin && (
+              <div className="notice notice-warn">You can withdraw at most {formatUSD(data.availableMargin)}.</div>
+            )}
+            <button className="btn btn-primary btn-block" disabled={!valid || busy}>
+              {busy ? <span className="spinner" /> : action === "add" ? "Add funds" : "Withdraw"}
+            </button>
+          </form>
+        </section>
       </div>
     </div>
   );

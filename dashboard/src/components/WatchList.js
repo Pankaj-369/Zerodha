@@ -1,243 +1,166 @@
-import React, { useContext, useState, useEffect } from "react";
-import { Tooltip, Grow, Menu, MenuItem } from "@mui/material";
-import {
-  BarChartOutlined,
-  KeyboardArrowDown,
-  KeyboardArrowUp,
-  MoreHoriz,
-} from "@mui/icons-material";
-import axios from "axios";
-import GeneralContext from "./GeneralContext";
-import { DoughnutChart } from "./DoughnutChart";
-import "./watchlist.css";
+import React, { useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { formatUSD } from "../utils/formatters";
+import { Search, ShowChartOutlined, DeleteOutline } from "@mui/icons-material";
+import GeneralContext from "./GeneralContext";
+import { api, useApi, errorText } from "../api";
+import { formatUSD, formatPercent, trend } from "../utils/formatters";
+import { Skeleton, ErrorNote } from "./ui";
 
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+const MAX_ITEMS = 50;
 
-const WatchList = () => {
-  const [watchlist, setWatchlist] = useState([]);
-  const [searchText, setSearchText] = useState("");
+const WatchList = ({ standalone = false }) => {
+  const { data, loading, error, reload } = useApi("/watchlist", { initial: [], pollMs: 60000 });
+  const watchlist = data || [];
+  const { notify } = useContext(GeneralContext);
+  const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState([]);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const [openSymbol, setOpenSymbol] = useState(null); // phones: tap a row to show actions
 
+  // Search as you type (waits 300ms after the last key).
   useEffect(() => {
-    axios
-      .get(`${backendUrl}/watchlist`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      })
-      .then((res) => setWatchlist(res.data));
-  }, []);
-
-  useEffect(() => {
-    const fetchSuggestions = async () => {
-      if (!searchText.trim()) {
-        setSuggestions([]);
-        return;
-      }
-      setLoadingSuggestions(true);
+    const q = query.trim();
+    if (!q) {
+      setSuggestions([]);
+      return undefined;
+    }
+    setSearching(true);
+    const t = setTimeout(async () => {
       try {
-        const res = await axios.get(
-          `${backendUrl}/search/symbols?q=${encodeURIComponent(searchText)}`
-        );
+        const res = await api.get(`/search/symbols?q=${encodeURIComponent(q)}`);
         setSuggestions(res.data || []);
+        setHighlight(0);
       } catch {
         setSuggestions([]);
+      } finally {
+        setSearching(false);
       }
-      setLoadingSuggestions(false);
-    };
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
-    const timeout = setTimeout(fetchSuggestions, 300);
-    return () => clearTimeout(timeout);
-  }, [searchText]);
-
-  const handleAddToWatchList = async (stock) => {
+  const add = async (stock) => {
+    setQuery("");
+    setSuggestions([]);
+    if (watchlist.some((s) => s.symbol === stock.symbol)) return notify(`${stock.symbol} is already in your watchlist`);
     try {
-      const res = await axios.post(
-        `${backendUrl}/watchlist/add`,
-        {
-          symbol: stock.symbol,
-          name: stock.name,
-        },
-        {
-          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-        }
-      );
-
-      if (res.data.success) {
-        if (!watchlist.find((s) => s.symbol === stock.symbol)) {
-          setWatchlist((prev) => [...prev, stock]);
-        }
-      } else {
-        alert(res.data.message || "Already exists");
-      }
-
-      setSearchText("");
-      setSuggestions([]);
+      const res = await api.post("/watchlist/add", { symbol: stock.symbol, name: stock.name });
+      if (res.data.success === false) return notify(res.data.message || "Couldn't add that stock", "error");
+      notify(`Added ${stock.symbol}`, "success");
+      reload({ quiet: true });
     } catch (err) {
-      console.error("Add failed", err);
-      alert("Failed to add to watchlist");
+      notify(errorText(err, "Couldn't add to watchlist"), "error");
     }
   };
 
-  const handleRemoveFromWatchlist = async (symbol) => {
+  const remove = async (symbol) => {
     try {
-      await axios.delete(`${backendUrl}/watchlist/remove`, {
-        data: { symbol },
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-      setWatchlist((prev) => prev.filter((item) => item.symbol !== symbol));
+      await api.delete("/watchlist/remove", { data: { symbol } });
+      notify(`Removed ${symbol}`);
+      reload({ quiet: true });
     } catch (err) {
-      console.error("Remove failed", err);
-      alert("Failed to remove from watchlist");
+      notify(errorText(err, "Couldn't remove from watchlist"), "error");
     }
   };
 
-  const labels = watchlist.map((item) => item.symbol);
-  const data = {
-    labels,
-    datasets: [
-      {
-        label: "Price",
-        data: watchlist.map((item) => item.price),
-        backgroundColor: [
-          "rgba(255, 99, 132, 0.5)",
-          "rgba(54, 162, 235, 0.5)",
-          "rgba(255, 206, 86, 0.5)",
-          "rgba(75, 192, 192, 0.5)",
-          "rgba(153, 102, 255, 0.5)",
-          "rgba(255, 159, 64, 0.5)",
-        ],
-        borderColor: [
-          "rgba(255, 99, 132, 0.9)",
-          "rgba(54, 162, 235, 0.9)",
-          "rgba(255, 206, 86, 0.9)",
-          "rgba(75, 192, 192, 0.9)",
-          "rgba(153, 102, 255, 0.9)",
-          "rgba(255, 159, 64, 0.9)",
-        ],
-        borderWidth: 1,
-      },
-    ],
+  const onKeyDown = (e) => {
+    if (!suggestions.length) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, suggestions.length - 1)); }
+    if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
+    if (e.key === "Enter") { e.preventDefault(); add(suggestions[highlight]); }
+    if (e.key === "Escape") setSuggestions([]);
   };
 
   return (
-    <div className="watchlist-container">
-      <div className="search-container" style={{ position: "relative" }}>
-        <input
-          type="text"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && suggestions.length > 0) {
-              handleAddToWatchList(suggestions[0]);
-            }
-          }}
-          placeholder="Search US stocks, ETFs, or indices (e.g., AAPL, SPY, QQQ)"
-          className="search"
-          autoComplete="off"
-        />
-        <span className="counts">{watchlist.length} / 50</span>
-
-        {searchText && suggestions.length > 0 && (
-          <ul className="search-suggestions">
-            {suggestions.map((stock) => (
-              <li
-                key={stock.symbol}
-                onMouseDown={() => handleAddToWatchList(stock)}
-                style={{
-                  cursor: "pointer",
-                  padding: "4px 8px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <strong>{stock.symbol}</strong>
-                <span style={{ fontSize: 12, color: "#888" }}>{stock.name}</span>
+    <div className={`watchlist ${standalone ? "card" : ""}`}>
+      <div className="wl-search">
+        <label className="wl-search-box">
+          <Search fontSize="small" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            onBlur={() => setTimeout(() => setSuggestions([]), 150)}
+            placeholder="Search & add (e.g. AAPL, TSLA)"
+            aria-label="Search stocks to add"
+            autoComplete="off"
+          />
+          {searching && <span className="spinner" style={{ color: "var(--muted)" }} />}
+        </label>
+        <div className="wl-meta">
+          <span>Watchlist</span>
+          <span className="num">{watchlist.length} / {MAX_ITEMS}</span>
+        </div>
+        {suggestions.length > 0 && (
+          <ul className="wl-suggest" role="listbox">
+            {suggestions.map((s, i) => (
+              <li key={s.symbol} className={i === highlight ? "active" : ""} onMouseDown={() => add(s)} role="option" aria-selected={i === highlight}>
+                <div style={{ minWidth: 0 }}>
+                  <strong>{s.symbol}</strong> <span>{s.name}</span>
+                </div>
+                <span className="add">+ Add</span>
               </li>
             ))}
           </ul>
         )}
-
-        {loadingSuggestions && <div className="autocomplete-loading">Loading...</div>}
       </div>
 
-      <ul className="list">
-        {watchlist.map((stock, index) => (
-          <WatchListItem key={index} stock={stock} onRemove={handleRemoveFromWatchlist} />
-        ))}
+      {error && <div style={{ padding: 14 }}><ErrorNote message={error} onRetry={reload} /></div>}
+
+      <ul className="wl-list">
+        {loading && !watchlist.length
+          ? Array.from({ length: 6 }).map((_, i) => (
+              <li className="wl-item" key={i}>
+                <div style={{ flex: 1 }}><Skeleton width="40%" /><Skeleton width="65%" height={10} style={{ marginTop: 6 }} /></div>
+                <Skeleton width={70} />
+              </li>
+            ))
+          : watchlist.map((stock) => (
+              <WatchListItem
+                key={stock.symbol}
+                stock={stock}
+                open={openSymbol === stock.symbol}
+                onToggle={() => setOpenSymbol((s) => (s === stock.symbol ? null : stock.symbol))}
+                onRemove={remove}
+              />
+            ))}
       </ul>
 
-      <DoughnutChart data={data} />
+      {!loading && !watchlist.length && !error && (
+        <p className="muted" style={{ padding: 20, textAlign: "center" }}>Search above to add stocks to your watchlist.</p>
+      )}
     </div>
   );
 };
 
-export default WatchList;
+const WatchListItem = ({ stock, open, onToggle, onRemove }) => {
+  const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
+  const navigate = useNavigate();
+  const hasPrice = Number.isFinite(stock.price) && stock.price > 0;
 
-const WatchListItem = ({ stock, onRemove }) => {
-  const [showActions, setShowActions] = useState(false);
   return (
-    <li onMouseEnter={() => setShowActions(true)} onMouseLeave={() => setShowActions(false)}>
-      <div className="item">
-        <p style={{ fontWeight: "450" }} className={stock.isDown ? "down" : "up"}>
-          {stock.symbol}
-        </p>
-        <div className="itemInfo">
-          <span className="percent">{(stock.percent || 0).toFixed(2)}%</span>
-          {stock.isDown ? <KeyboardArrowDown className="down" /> : <KeyboardArrowUp className="up" />}
-          <span className="price">{formatUSD(stock.price)}</span>
-        </div>
+    <li className={`wl-item ${open ? "open" : ""}`} onClick={onToggle}>
+      <div className="wl-name">
+        <strong>{stock.symbol}</strong>
+        <span>{stock.name}</span>
       </div>
-      {showActions && (
-        <WatchListActions uid={stock.symbol} currentPrice={stock?.price} onRemove={onRemove} />
-      )}
+      <div className="wl-price">
+        <strong>{hasPrice ? formatUSD(stock.price) : "—"}</strong>
+        <span className={trend(stock.percent)}>{hasPrice ? formatPercent(stock.percent) : "no price"}</span>
+      </div>
+      <div className="wl-actions" onClick={(e) => e.stopPropagation()}>
+        <button className="btn btn-buy" onClick={() => openBuyWindow(stock.symbol, stock.price)} disabled={!hasPrice}>Buy</button>
+        <button className="btn btn-sell" onClick={() => openSellWindow(stock.symbol, stock.price)} disabled={!hasPrice}>Sell</button>
+        <button className="icon-btn" title="Chart" aria-label={`Chart for ${stock.symbol}`} onClick={() => navigate(`/analytics/${stock.symbol}`)}>
+          <ShowChartOutlined fontSize="small" />
+        </button>
+        <button className="icon-btn" title="Remove" aria-label={`Remove ${stock.symbol}`} onClick={() => onRemove(stock.symbol)}>
+          <DeleteOutline fontSize="small" />
+        </button>
+      </div>
     </li>
   );
 };
 
-const WatchListActions = ({ uid, currentPrice, onRemove }) => {
-  const generalContext = useContext(GeneralContext);
-  const navigate = useNavigate();
-  const [anchorEl, setAnchorEl] = useState(null);
-
-  const open = Boolean(anchorEl);
-  const handleClick = (event) => setAnchorEl(event.currentTarget);
-  const handleClose = () => setAnchorEl(null);
-
-  return (
-    <span className="actions">
-      <Tooltip title="Buy (B)" placement="top" arrow TransitionComponent={Grow}>
-        <button className="buy" onClick={() => generalContext.openBuyWindow(uid, currentPrice)}>
-          Buy
-        </button>
-      </Tooltip>
-      <Tooltip title="Sell (S)" placement="top" arrow TransitionComponent={Grow}>
-        <button className="sell" onClick={() => generalContext.openSellWindow(uid, currentPrice)}>
-          Sell
-        </button>
-      </Tooltip>
-      <Tooltip title="Analytics (A)" placement="top" arrow>
-        <button className="action" onClick={() => navigate(`/analytics/${uid}`)}>
-          <BarChartOutlined className="icon" />
-        </button>
-      </Tooltip>
-      <Tooltip title="More" placement="top" arrow TransitionComponent={Grow}>
-        <button className="action" onClick={handleClick}>
-          <MoreHoriz className="icon" />
-        </button>
-      </Tooltip>
-      <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
-        <MenuItem
-          onClick={() => {
-            onRemove(uid);
-            handleClose();
-          }}
-        >
-          Remove from Watchlist
-        </MenuItem>
-      </Menu>
-    </span>
-  );
-};
+export default WatchList;

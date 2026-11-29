@@ -1,120 +1,87 @@
-import React, { useContext, useEffect, useState } from "react";
-import axios from "axios";
+import React, { useContext } from "react";
+import { TrendingUp } from "@mui/icons-material";
 import GeneralContext from "./GeneralContext";
-import { formatUSD } from "../utils/formatters";
-
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+import PortfolioTabs from "./PortfolioTabs";
+import { useApi } from "../api";
+import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
+import { Empty, ErrorNote, SkeletonRows } from "./ui";
 
 const Positions = () => {
-  const [allPositions, setAllPositions] = useState([]);
-  const generalContext = useContext(GeneralContext);
+  const { data, loading, error, reload } = useApi("/positions", { initial: [], pollMs: 60000 });
+  const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
+  const positions = data || [];
 
-  useEffect(() => {
-    axios
-      .get(`${backendUrl}/positions`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("token")}`,
-        },
-      })
-      .then((res) => setAllPositions(res.data));
-  }, []);
+  const totalPnl = positions.reduce((s, x) => s + (x.LTP - x.price) * x.qty, 0);
 
   return (
-    <>
-      <h3 className="title">Positions ({allPositions.length})</h3>
-
-      <div className="order-table">
-        <table className="table table-hover align-middle">
-          <thead>
-            <tr>
-              <th>Duration</th>
-              <th>Instrument</th>
-              <th>Qty.</th>
-              <th>Buy Price</th>
-              <th>LTP</th>
-              <th>Current Value</th>
-              <th>P&amp;L</th>
-              <th>Chg.</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {allPositions.map((stock, index) => {
-              const pnl = (stock.LTP - stock.price) * stock.qty;
-              const isProfit = pnl >= 0;
-              const profClass = isProfit ? "profit" : "loss";
-              const day = stock.LTP - stock.price;
-              const dayClass = day >= 0 ? "profit" : "loss";
-              const currentValue = stock.LTP * stock.qty;
-              const pnlPercent = ((stock.LTP - stock.price) / stock.price) * 100;
-              const dropdownId = `positionsDropdown${index}`;
-
-              return (
-                <tr key={index}>
-                  <td>{stock.product}</td>
-                  <td>{stock.name}</td>
-                  <td>{stock.qty}</td>
-                  <td>{formatUSD(stock.price)}</td>
-                  <td>{formatUSD(stock.LTP)}</td>
-                  <td>{formatUSD(currentValue)}</td>
-                  <td className={profClass}>
-                    {formatUSD(pnl)} ({pnlPercent.toFixed(2)}%)
-                  </td>
-                  <td className={dayClass}>{formatUSD(day)}</td>
-                  <td style={{ minWidth: 48, textAlign: "center" }}>
-                    <div className="dropdown">
-                      <button
-                        className="btn p-0 border-0 bg-transparent"
-                        type="button"
-                        id={dropdownId}
-                        data-bs-toggle="dropdown"
-                        aria-expanded="false"
-                        title="Actions"
-                        style={{
-                          fontSize: 20,
-                          color: "#555",
-                          transition: "color 0.2s",
-                        }}
-                        onMouseOver={(e) => (e.currentTarget.style.color = "#222")}
-                        onMouseOut={(e) => (e.currentTarget.style.color = "#555")}
-                      >
-                        <span style={{ fontWeight: "bold", fontSize: 22 }}>...</span>
-                      </button>
-                      <ul
-                        className="dropdown-menu dropdown-menu-end"
-                        aria-labelledby={dropdownId}
-                        style={{ minWidth: "7rem" }}
-                      >
-                        <li>
-                          <button
-                            className="dropdown-item text-success fw-semibold"
-                            style={{ fontWeight: 500, borderRadius: "3px" }}
-                            onClick={() => generalContext.openBuyWindow(stock.name, stock.LTP)}
-                          >
-                            <span style={{ fontWeight: "bold" }}>Buy</span>
-                          </button>
-                        </li>
-                        <li>
-                          <button
-                            className="dropdown-item text-danger fw-semibold"
-                            style={{ fontWeight: 500, borderRadius: "3px" }}
-                            onClick={() =>
-                              generalContext.openSellWindow(stock.name, stock.LTP, "positions", stock)
-                            }
-                          >
-                            <span style={{ fontWeight: "bold" }}>Sell</span>
-                          </button>
-                        </li>
-                      </ul>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+    <div className="page">
+      <div className="page-head">
+        <h1 className="page-title">Positions <span className="count">({positions.length})</span></h1>
+        <PortfolioTabs />
       </div>
-    </>
+
+      {error && <ErrorNote message={error} onRetry={reload} />}
+
+      <div className="card table-card">
+        {!loading && !positions.length ? (
+          <Empty icon={<TrendingUp />} title="No open positions" text="Stocks you buy today show up here." />
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Instrument</th>
+                    <th>Product</th>
+                    <th>Qty</th>
+                    <th>Buy price</th>
+                    <th>LTP</th>
+                    <th>Cur. value</th>
+                    <th>P&amp;L</th>
+                    <th>Day chg.</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading && !positions.length ? (
+                    <SkeletonRows cols={9} />
+                  ) : (
+                    positions.map((s) => {
+                      const pnl = (s.LTP - s.price) * s.qty;
+                      const pct = s.price ? ((s.LTP - s.price) / s.price) * 100 : 0;
+                      const day = Number(s.day);
+                      return (
+                        <tr key={s._id}>
+                          <td data-label="Instrument"><div className="instrument"><strong>{s.name}</strong></div></td>
+                          <td data-label="Product"><span className="badge badge-accent">{s.product}</span></td>
+                          <td data-label="Qty">{s.qty}</td>
+                          <td data-label="Buy price">{formatUSD(s.price)}</td>
+                          <td data-label="LTP">{formatUSD(s.LTP)}</td>
+                          <td data-label="Cur. value">{formatUSD(s.LTP * s.qty)}</td>
+                          <td data-label="P&L" className={trend(pnl)}>{formatSignedUSD(pnl)} <span className="muted">({formatPercent(pct)})</span></td>
+                          <td data-label="Day chg." className={trend(day)}>{Number.isFinite(day) ? formatSignedUSD(day) : "—"}</td>
+                          <td className="cell-actions">
+                            <span className="row-actions">
+                              <button className="btn btn-buy btn-sm" onClick={() => openBuyWindow(s.name, s.LTP)}>Add</button>
+                              <button className="btn btn-sell btn-sm" onClick={() => openSellWindow(s.name, s.LTP, "positions", s)}>Exit</button>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {positions.length > 0 && (
+              <div className="table-foot">
+                <div><span>Total P&amp;L</span><strong className={trend(totalPnl)}>{formatSignedUSD(totalPnl)}</strong></div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
 };
 

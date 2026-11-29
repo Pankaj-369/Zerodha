@@ -1,87 +1,102 @@
-import { useParams, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
-import axios from "axios";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  ResponsiveContainer,
-} from "recharts";
-import { formatUSD } from "../utils/formatters";
+import React, { useContext, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { ArrowBack } from "@mui/icons-material";
+import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer } from "recharts";
+import GeneralContext from "./GeneralContext";
+import { useApi } from "../api";
+import { formatUSD, formatSignedUSD, formatPercent, trend } from "../utils/formatters";
+import { Skeleton, ErrorNote } from "./ui";
 
-const backendUrl = process.env.REACT_APP_BACKEND_URL || "http://localhost:3002";
+const RANGES = [
+  { key: "1mo", label: "1M" },
+  { key: "6mo", label: "6M" },
+  { key: "1y", label: "1Y" },
+];
 
 const StockAnalytics = () => {
   const { symbol } = useParams();
   const navigate = useNavigate();
-  const [data, setData] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [interval, setInterval] = useState("1d");
+  const { openBuyWindow, openSellWindow } = useContext(GeneralContext);
   const [range, setRange] = useState("1mo");
+  const quote = useApi(`/api/stock/live/${symbol}`, { pollMs: 60000 });
+  const history = useApi(`/history/${symbol}?range=${range}&interval=1d`, { initial: [] });
 
-  useEffect(() => {
-    setLoading(true);
-    axios
-      .get(`${backendUrl}/history/${symbol}?range=${range}&interval=${interval}`)
-      .then((res) => setData(Array.isArray(res.data) ? res.data : []))
-      .catch((err) => {
-        console.error("Chart data fetch failed", err);
-        setData([]);
-      })
-      .finally(() => setLoading(false));
-  }, [symbol, range, interval]);
+  const q = quote.data;
+  const points = Array.isArray(history.data) ? history.data : [];
+  const estimated = history.headers?.["x-data-source"] === "estimated";
+  const color = (q?.change ?? 0) >= 0 ? "#0f8a4f" : "#d23f3f";
 
   return (
-    <div
-      style={{
-        maxWidth: 720,
-        marginLeft: "62px ",
-        padding: 24,
-        borderRadius: 14,
-        boxShadow: "0 2px 12px #0001",
-        background: "#fafbfc",
-        minHeight: 540,
-      }}
-    >
-      <button className="back-btn" onClick={() => navigate(-1)} style={{ marginBottom: 20 }}>
-        Back
-      </button>
+    <div className="page">
+      <button className="back-link" onClick={() => navigate(-1)}><ArrowBack fontSize="small" /> Back</button>
 
-      <span style={{ marginLeft: "26px", marginBottom: 18 }}>
-        <select value={interval} onChange={(e) => setInterval(e.target.value)}>
-          <option value="1d">Daily</option>
-          <option value="1mo">Monthly</option>
-        </select>
-        <select value={range} onChange={(e) => setRange(e.target.value)} style={{ marginLeft: 8 }}>
-          <option value="1mo">1 Month</option>
-          <option value="6mo">6 Months</option>
-          <option value="1y">1 Year</option>
-        </select>
-      </span>
-      <h2>{symbol} Price Chart</h2>
-      {loading && <p>Loading chart...</p>}
-      {!loading && data.length === 0 && (
-        <p style={{ color: "#666", marginBottom: 12 }}>
-          No historical candles available for this symbol right now.
-        </p>
-      )}
-      <ResponsiveContainer width="100%" height={400}>
-        <LineChart data={data}>
-          <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-          <YAxis
-            dataKey="close"
-            domain={["auto", "auto"]}
-            tickFormatter={(val) => formatUSD(val)}
-            tick={{ fontSize: 12 }}
-          />
-          <Tooltip formatter={(value) => formatUSD(parseFloat(value))} />
-          <CartesianGrid stroke="#eee" />
-          <Line type="monotone" dataKey="close" stroke="#8884d8" strokeWidth={2} />
-        </LineChart>
-      </ResponsiveContainer>
+      <div className="quote-head">
+        <div>
+          <h1 className="page-title">{symbol}</h1>
+          <p className="page-sub">{q?.name || " "}</p>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginTop: 6 }}>
+            <span className="quote-price">{q ? formatUSD(q.price) : <Skeleton width={140} height={30} />}</span>
+            {q && <span className={`num ${trend(q.change)}`}>{formatSignedUSD(q.change)} ({formatPercent(q.percent)}) today</span>}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-buy" disabled={!q?.price} onClick={() => openBuyWindow(symbol, q.price)}>Buy</button>
+          <button className="btn btn-sell" disabled={!q?.price} onClick={() => openSellWindow(symbol, q.price)}>Sell</button>
+        </div>
+      </div>
+
+      {quote.error && <ErrorNote message={quote.error} onRetry={quote.reload} />}
+
+      <div className="grid grid-4" style={{ marginBottom: 16 }}>
+        {[["Open", q?.open], ["High", q?.high], ["Low", q?.low], ["Prev. close", q?.previousClose]].map(([label, v]) => (
+          <div className="card stat" key={label}>
+            <div className="stat-label">{label}</div>
+            <div className="stat-value" style={{ fontSize: "1.1rem" }}>{q ? (v ? formatUSD(v) : "—") : <Skeleton width="60%" height={20} />}</div>
+          </div>
+        ))}
+      </div>
+
+      <section className="card card-pad">
+        <div className="card-head">
+          <h2 className="section-title" style={{ margin: 0 }}>Price history</h2>
+          <div className="tabs" role="tablist">
+            {RANGES.map((r) => (
+              <button key={r.key} className={range === r.key ? "active" : ""} onClick={() => setRange(r.key)} role="tab" aria-selected={range === r.key}>{r.label}</button>
+            ))}
+          </div>
+        </div>
+
+        {estimated && (
+          <div className="notice notice-warn">
+            Daily price history needs a paid market-data plan, so this line is an estimate between yesterday's close and today's price, not real history.
+          </div>
+        )}
+        {history.error && <ErrorNote message={history.error} onRetry={history.reload} />}
+
+        {history.loading && !points.length ? (
+          <Skeleton height={320} />
+        ) : points.length ? (
+          <div style={{ width: "100%", height: 320 }}>
+            <ResponsiveContainer>
+              <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                <defs>
+                  <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={color} stopOpacity={0.18} />
+                    <stop offset="100%" stopColor={color} stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="#eef0f3" vertical={false} />
+                <XAxis dataKey="date" tick={{ fontSize: 12, fill: "#7a8291" }} tickLine={false} axisLine={false} minTickGap={32} />
+                <YAxis domain={["auto", "auto"]} tickFormatter={(v) => `$${Number(v).toFixed(0)}`} tick={{ fontSize: 12, fill: "#7a8291" }} tickLine={false} axisLine={false} width={56} />
+                <Tooltip formatter={(v) => [formatUSD(v), "Close"]} labelStyle={{ color: "#1d2129" }} />
+                <Area type="monotone" dataKey="close" stroke={color} strokeWidth={2} fill="url(#priceFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <p className="muted">No price history available for {symbol} right now.</p>
+        )}
+      </section>
     </div>
   );
 };
